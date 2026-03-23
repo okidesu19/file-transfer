@@ -60,7 +60,7 @@ Server transfer file berbasis web yang dibangun dengan Python, memungkinkan peng
 ### 1. Clone atau Download Project
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/okidesu19/file-transfer.git
 cd file-server
 ```
 
