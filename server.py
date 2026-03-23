@@ -11,7 +11,7 @@ import urllib.parse
 from config import PORT, UPLOAD_DIR, APP_TITLE, APP_SUBTITLE
 from file_manager import file_manager
 from upload_handler import upload_handler
-from download_handler import download_handler
+from download_handler import download_handler, folder_download_handler
 from utils import (
     send_json_response, format_size, format_datetime, 
     get_file_icon_class, escape_html, get_file_extension
@@ -58,6 +58,14 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
             download_handler.handle_download(self, filename, folder_path)
             return
         
+        # Download folder as ZIP
+        if path.startswith('/download-folder/'):
+            path_parts = path[16:].split('/', 1)
+            folder_name = urllib.parse.unquote(path_parts[0])
+            folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
+            folder_download_handler.handle_folder_download(self, folder_name, folder_path)
+            return
+        
         # Get current path from query
         current_path = query.get('path', [''])[0]
         
@@ -95,6 +103,13 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
             filename = urllib.parse.unquote(path_parts[0])
             folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
             download_handler.handle_download_headers(self, filename, folder_path)
+            return
+        
+        if path.startswith('/download-folder/'):
+            path_parts = path[16:].split('/', 1)
+            folder_name = urllib.parse.unquote(path_parts[0])
+            folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
+            folder_download_handler.handle_folder_download_headers(self, folder_name, folder_path)
             return
         
         self.send_error(405, "Method not allowed")
@@ -568,6 +583,9 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
                                 </div>
                             </div>
                             <div class="item-actions">
+                                <a href="/download-folder/${{encodeURIComponent(item.name)}}/${{encodeURIComponent(currentPath)}}" class="btn-action btn-download" download title="Download folder sebagai ZIP">
+                                    <i class="fas fa-file-zip"></i>
+                                </a>
                                 <button class="btn-action btn-enter" onclick="navigateToFolder('${{encodeURIComponent(item.name)}}')" title="Masuk folder">
                                     <i class="fas fa-arrow-right"></i>
                                 </button>
@@ -746,9 +764,34 @@ def get_local_ip():
             return "localhost"
 
 
-class ChunkedTCPServer(socketserver.TCPServer):
-    """TCP Server with chunked transfer support"""
+class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    """Multi-threaded TCP Server for handling large file uploads"""
     allow_reuse_address = True
+    daemon_threads = True
+    
+    def handle_error(self, request, client_address):
+        """Handle errors without crashing"""
+        pass  # Silently ignore errors
+
+
+class FileTransferHandlerWithTimeout(FileTransferHandler):
+    """HTTP Handler with timeout handling for large uploads"""
+    
+    # Increase timeout for large file uploads (10 minutes)
+    timeout = 600
+    
+    def handle(self):
+        """Handle one request with error handling"""
+        try:
+            super().handle()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass  # Client disconnected
+    
+    def do_POST(self):
+        """Handle POST with extended timeout"""
+        # Set longer timeout for uploads
+        self.connection.settimeout(600)  # 10 minutes
+        super().do_POST()
 
 
 if __name__ == "__main__":
@@ -766,7 +809,7 @@ if __name__ == "__main__":
     print(f"   • UI modern")
     print(f"\nPress Ctrl+C to stop\n")
     
-    with ChunkedTCPServer(("", PORT), FileTransferHandler) as httpd:
+    with ThreadedTCPServer(("", PORT), FileTransferHandlerWithTimeout) as httpd:
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

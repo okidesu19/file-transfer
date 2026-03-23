@@ -7,6 +7,7 @@ import html
 import urllib.parse
 import os
 from datetime import datetime
+from socket import error as socket_error, timeout as socket_timeout
 
 
 def sanitize_filename(filename: str) -> str:
@@ -85,12 +86,15 @@ def escape_html(text: str) -> str:
 
 
 def send_json_response(handler, data: dict) -> None:
-    """Send JSON response"""
-    handler.send_response(200)
-    handler.send_header('Content-Type', 'application/json')
-    handler.send_header('Access-Control-Allow-Origin', '*')
-    handler.end_headers()
-    handler.wfile.write(json.dumps(data).encode())
+    """Send JSON response with error handling"""
+    try:
+        handler.send_response(200)
+        handler.send_header('Content-Type', 'application/json')
+        handler.send_header('Access-Control-Allow-Origin', '*')
+        handler.end_headers()
+        handler.wfile.write(json.dumps(data).encode())
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        pass  # Client disconnected
 
 
 def parse_multipart(data: bytes, boundary: bytes) -> list:
