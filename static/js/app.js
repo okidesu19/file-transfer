@@ -4,7 +4,7 @@
  */
 
 // Global variables
-let currentPath = '';
+// currentPath is initialized from template
 let itemToDelete = null;
 
 // Initialize on page load
@@ -226,7 +226,7 @@ function renderFolderCard(folder) {
             </div>
             <div class="item-actions">
                 <a href="?path=${encodeURIComponent(currentPath ? currentPath + '/' + folder.name : folder.name)}" class="btn-action btn-enter" title="Enter folder">
-                    <i class="fas fa-enter"></i>
+                    <i class="fas fa-folder-open"></i>
                 </a>
                 <a href="/download-folder/${encodeURIComponent(folder.name)}/${encodeURIComponent(currentPath)}" class="btn-action btn-download" title="Download as ZIP">
                     <i class="fas fa-download"></i>

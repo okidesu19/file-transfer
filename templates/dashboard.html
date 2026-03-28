@@ -116,12 +116,8 @@
     
     <script src="/static/js/app.js"></script>
     <script>
-        let currentPath = '{{current_path}}';
-        let itemToDelete = null;
-        
-        document.addEventListener('DOMContentLoaded', () => {
-            refreshFileList();
-        });
+        // Initialize currentPath from template
+        currentPath = '{{current_path}}';
     </script>
 </body>
 </html>
