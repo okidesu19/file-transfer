@@ -1,203 +1,181 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{title}}</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link rel="stylesheet" href="/static/css/style.css">
-</head>
-<body>
-    <div class="app-container">
-        <nav class="navbar">
-            <div class="nav-brand">
-                <i class="fas fa-cloud-upload-alt"></i>
-                <span>{{title}}</span>
-            </div>
-            <div class="nav-links">
-                <a href="/" class="nav-link"><i class="fas fa-home"></i> Home</a>
-                <a href="/admin" class="nav-link active"><i class="fas fa-cog"></i> Admin</a>
-                <span class="nav-user"><i class="fas fa-user"></i> {{current_user.username}}</span>
-                <a href="/logout" class="nav-link"><i class="fas fa-sign-out-alt"></i> Logout</a>
-            </div>
-        </nav>
-        
-        <main class="main-content">
-            <div class="container">
-                <div class="admin-header">
-                    <h1><i class="fas fa-cog"></i> System Settings</h1>
-                    <p>Configure system settings</p>
-                </div>
-                
-                <div class="admin-nav">
-                    <a href="/admin" class="admin-nav-item"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
-                    <a href="/admin/users" class="admin-nav-item"><i class="fas fa-users"></i> Users</a>
-                    <a href="/admin/files" class="admin-nav-item"><i class="fas fa-file"></i> Files</a>
-                    <a href="/admin/analytics" class="admin-nav-item"><i class="fas fa-chart-bar"></i> Analytics</a>
-                    <a href="/admin/settings" class="admin-nav-item active"><i class="fas fa-cog"></i> Settings</a>
-                </div>
-                
-                <div class="card">
-                    <div class="card-header">
-                        <h2><i class="fas fa-cog"></i> General Settings</h2>
-                    </div>
-                    <div class="card-body">
-                        <form id="settingsForm">
-                            <div class="form-group">
-                                <label for="site_name">Site Name</label>
-                                <input type="text" id="site_name" name="site_name" value="{{settings.site_name}}" class="form-control">
-                            </div>
-                            
-                            <div class="form-group">
-                                <label for="max_upload_size">Max Upload Size (bytes)</label>
-                                <input type="number" id="max_upload_size" name="max_upload_size" value="{{settings.max_upload_size}}" class="form-control">
-                                <small>Current: {{settings.max_upload_size}} bytes (10GB)</small>
-                            </div>
-                            
-                            <div class="form-group">
-                                <label for="allow_registration">Allow Registration</label>
-                                <select id="allow_registration" name="allow_registration" class="form-control">
-                                    <option value="1" {{allow_registration_selected}}>Yes</option>
-                                    <option value="0" {{allow_registration_not_selected}}>No</option>
-                                </select>
-                            </div>
-                            
-                            <div class="form-group">
-                                <label for="session_timeout">Session Timeout (seconds)</label>
-                                <input type="number" id="session_timeout" name="session_timeout" value="{{settings.session_timeout}}" class="form-control">
-                                <small>Current: {{settings.session_timeout}} seconds (24 hours)</small>
-                            </div>
-                            
-                            <div class="form-group">
-                                <label for="max_login_attempts">Max Login Attempts</label>
-                                <input type="number" id="max_login_attempts" name="max_login_attempts" value="{{settings.max_login_attempts}}" class="form-control">
-                            </div>
-                            
-                            <div class="form-group">
-                                <label for="lockout_duration">Lockout Duration (seconds)</label>
-                                <input type="number" id="lockout_duration" name="lockout_duration" value="{{settings.lockout_duration}}" class="form-control">
-                                <small>Current: {{settings.lockout_duration}} seconds (15 minutes)</small>
-                            </div>
-                            
-                            <div id="settingsMessage" class="alert" style="display: none;"></div>
-                            
-                            <button type="submit" class="btn btn-primary">
-                                <i class="fas fa-save"></i> Save Settings
-                            </button>
-                        </form>
-                    </div>
-                </div>
-                
-                <div class="card">
-                    <div class="card-header">
-                        <h2><i class="fas fa-tools"></i> System Tools</h2>
-                    </div>
-                    <div class="card-body">
-                        <div class="tool-buttons">
-                            <button class="btn btn-secondary" onclick="cleanExpiredSessions()">
-                                <i class="fas fa-broom"></i> Clean Expired Sessions
-                            </button>
-                            <button class="btn btn-secondary" onclick="cleanOldLogs()">
-                                <i class="fas fa-trash"></i> Clean Old Logs (30 days)
-                            </button>
-                            <button class="btn btn-secondary" onclick="exportData()">
-                                <i class="fas fa-download"></i> Export Data
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </main>
+{% extends "base.html" %}
+
+{% block title %}{{title}}{% endblock %}
+
+{% block content %}
+<div class="container">
+    <div class="admin-header">
+        <h1><i class="fas fa-cog"></i> System Settings</h1>
+        <p>Configure system settings</p>
     </div>
     
-    <script src="/static/js/app.js"></script>
-    <script>
-        document.getElementById('settingsForm').addEventListener('submit', async (e) => {
-            e.preventDefault();
-            
-            const formData = new FormData(e.target);
-            const data = Object.fromEntries(formData.entries());
-            const messageDiv = document.getElementById('settingsMessage');
-            const submitBtn = e.target.querySelector('button[type="submit"]');
-            
-            submitBtn.disabled = true;
-            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
-            
-            try {
-                const response = await fetch('/admin/settings/save', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json'
-                    },
-                    body: JSON.stringify(data)
-                });
+    <div class="admin-nav">
+        <a href="/admin" class="admin-nav-item"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+        <a href="/admin/users" class="admin-nav-item"><i class="fas fa-users"></i> Users</a>
+        <a href="/admin/files" class="admin-nav-item"><i class="fas fa-file"></i> Files</a>
+        <a href="/admin/analytics" class="admin-nav-item"><i class="fas fa-chart-bar"></i> Analytics</a>
+        <a href="/admin/settings" class="admin-nav-item active"><i class="fas fa-cog"></i> Settings</a>
+    </div>
+    
+    <div class="card">
+        <div class="card-header">
+            <h2><i class="fas fa-cog"></i> General Settings</h2>
+        </div>
+        <div class="card-body">
+            <form id="settingsForm">
+                <div class="form-group">
+                    <label for="site_name">Site Name</label>
+                    <input type="text" id="site_name" name="site_name" value="{{settings.site_name}}" class="form-control">
+                </div>
                 
-                const result = await response.json();
+                <div class="form-group">
+                    <label for="max_upload_size">Max Upload Size (bytes)</label>
+                    <input type="number" id="max_upload_size" name="max_upload_size" value="{{settings.max_upload_size}}" class="form-control">
+                    <small>Current: {{settings.max_upload_size}} bytes (10GB)</small>
+                </div>
                 
-                if (result.success) {
-                    messageDiv.className = 'alert alert-success';
-                    messageDiv.textContent = 'Settings saved successfully!';
-                } else {
-                    messageDiv.className = 'alert alert-danger';
-                    messageDiv.textContent = result.error || 'Failed to save settings';
-                }
+                <div class="form-group">
+                    <label for="allow_registration">Allow Registration</label>
+                    <select id="allow_registration" name="allow_registration" class="form-control">
+                        <option value="1" {{allow_registration_selected}}>Yes</option>
+                        <option value="0" {{allow_registration_not_selected}}>No</option>
+                    </select>
+                </div>
                 
-                messageDiv.style.display = 'block';
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '<i class="fas fa-save"></i> Save Settings';
-            } catch (error) {
+                <div class="form-group">
+                    <label for="session_timeout">Session Timeout (seconds)</label>
+                    <input type="number" id="session_timeout" name="session_timeout" value="{{settings.session_timeout}}" class="form-control">
+                    <small>Current: {{settings.session_timeout}} seconds (24 hours)</small>
+                </div>
+                
+                <div class="form-group">
+                    <label for="max_login_attempts">Max Login Attempts</label>
+                    <input type="number" id="max_login_attempts" name="max_login_attempts" value="{{settings.max_login_attempts}}" class="form-control">
+                </div>
+                
+                <div class="form-group">
+                    <label for="lockout_duration">Lockout Duration (seconds)</label>
+                    <input type="number" id="lockout_duration" name="lockout_duration" value="{{settings.lockout_duration}}" class="form-control">
+                    <small>Current: {{settings.lockout_duration}} seconds (15 minutes)</small>
+                </div>
+                
+                <div id="settingsMessage" class="alert" style="display: none;"></div>
+                
+                <button type="submit" class="btn btn-primary">
+                    <i class="fas fa-save"></i> Save Settings
+                </button>
+            </form>
+        </div>
+    </div>
+    
+    <div class="card">
+        <div class="card-header">
+            <h2><i class="fas fa-tools"></i> System Tools</h2>
+        </div>
+        <div class="card-body">
+            <div class="tool-buttons">
+                <button class="btn btn-secondary" onclick="cleanExpiredSessions()">
+                    <i class="fas fa-broom"></i> Clean Expired Sessions
+                </button>
+                <button class="btn btn-secondary" onclick="cleanOldLogs()">
+                    <i class="fas fa-trash"></i> Clean Old Logs (30 days)
+                </button>
+                <button class="btn btn-secondary" onclick="exportData()">
+                    <i class="fas fa-download"></i> Export Data
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+    document.getElementById('settingsForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        
+        const formData = new FormData(e.target);
+        const data = Object.fromEntries(formData.entries());
+        const messageDiv = document.getElementById('settingsMessage');
+        const submitBtn = e.target.querySelector('button[type="submit"]');
+        
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Saving...';
+        
+        try {
+            const response = await fetch('/admin/settings/save', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(data)
+            });
+            
+            const result = await response.json();
+            
+            if (result.success) {
+                messageDiv.className = 'alert alert-success';
+                messageDiv.textContent = 'Settings saved successfully!';
+            } else {
                 messageDiv.className = 'alert alert-danger';
-                messageDiv.textContent = 'Network error. Please try again.';
-                messageDiv.style.display = 'block';
-                submitBtn.disabled = false;
-                submitBtn.innerHTML = '<i class="fas fa-save"></i> Save Settings';
+                messageDiv.textContent = result.error || 'Failed to save settings';
             }
-        });
-        
-        async function cleanExpiredSessions() {
-            if (!confirm('Clean all expired sessions?')) return;
             
-            try {
-                const response = await fetch('/api/admin/clean-sessions', { method: 'POST' });
-                const result = await response.json();
-                alert(result.message || 'Sessions cleaned');
-            } catch (error) {
-                alert('Error cleaning sessions');
-            }
+            messageDiv.style.display = 'block';
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fas fa-save"></i> Save Settings';
+        } catch (error) {
+            messageDiv.className = 'alert alert-danger';
+            messageDiv.textContent = 'Network error. Please try again.';
+            messageDiv.style.display = 'block';
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = '<i class="fas fa-save"></i> Save Settings';
         }
+    });
+    
+    async function cleanExpiredSessions() {
+        if (!confirm('Clean all expired sessions?')) return;
         
-        async function cleanOldLogs() {
-            if (!confirm('Clean activity logs older than 30 days?')) return;
+        try {
+            const response = await fetch('/api/admin/clean-sessions', { method: 'POST' });
+            const result = await response.json();
+            alert(result.message || 'Sessions cleaned');
+        } catch (error) {
+            alert('Error cleaning sessions');
+        }
+    }
+    
+    async function cleanOldLogs() {
+        if (!confirm('Clean activity logs older than 30 days?')) return;
+        
+        try {
+            const response = await fetch('/api/admin/clean-logs', { method: 'POST' });
+            const result = await response.json();
+            alert(result.message || 'Logs cleaned');
+        } catch (error) {
+            alert('Error cleaning logs');
+        }
+    }
+    
+    async function exportData() {
+        try {
+            const response = await fetch('/api/admin/export');
+            const result = await response.json();
             
-            try {
-                const response = await fetch('/api/admin/clean-logs', { method: 'POST' });
-                const result = await response.json();
-                alert(result.message || 'Logs cleaned');
-            } catch (error) {
-                alert('Error cleaning logs');
+            if (result.success) {
+                const blob = new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'filetransfer-export.json';
+                a.click();
+                URL.revokeObjectURL(url);
+            } else {
+                alert('Export failed: ' + (result.error || 'Unknown error'));
             }
+        } catch (error) {
+            alert('Error exporting data');
         }
-        
-        async function exportData() {
-            try {
-                const response = await fetch('/api/admin/export');
-                const result = await response.json();
-                
-                if (result.success) {
-                    const blob = new Blob([JSON.stringify(result.data, null, 2)], { type: 'application/json' });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = 'filetransfer-export.json';
-                    a.click();
-                    URL.revokeObjectURL(url);
-                } else {
-                    alert('Export failed: ' + (result.error || 'Unknown error'));
-                }
-            } catch (error) {
-                alert('Error exporting data');
-            }
-        }
-    </script>
-</body>
-</html>
+    }
+</script>
+{% endblock %}

@@ -996,11 +996,35 @@ input[type="file"] {
     
     .item-card {
         flex-wrap: wrap;
+        padding: 15px;
+        gap: 12px;
+    }
+    
+    .item-icon {
+        width: 40px;
+        height: 40px;
+        font-size: 20px;
+    }
+    
+    .item-name {
+        font-size: 0.95em;
+    }
+    
+    .item-meta {
+        font-size: 0.8em;
+        gap: 10px;
+        flex-wrap: wrap;
     }
     
     .item-actions {
         width: 100%;
         justify-content: flex-end;
         margin-top: 10px;
+    }
+    
+    .btn-action {
+        width: 32px;
+        height: 32px;
+        font-size: 0.85em;
     }
 }
