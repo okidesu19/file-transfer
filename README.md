@@ -325,6 +325,8 @@ For issues and questions, please open an issue on the project repository.
 
 ---
 
-**Version:** 2.0.0  
+**Version:** 2
 **Last Updated:** 2026  
-**Author:** File Transfer Server Team
+**Author:** YTTA
+
+.
