@@ -267,10 +267,28 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
     def do_OPTIONS(self):
         """Handle OPTIONS requests for CORS"""
         self.send_response(200)
-        self.send_header('Access-Control-Allow-Origin', '*')
-        self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-        self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+        # Only send CORS headers if enabled
+        from config import ENABLE_CORS
+        if ENABLE_CORS:
+            self.send_header('Access-Control-Allow-Origin', '*')
+            self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+            self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
         self.end_headers()
+    
+    def _add_security_headers(self):
+        """Add security headers to response"""
+        # Prevent clickjacking
+        self.send_header('X-Frame-Options', 'DENY')
+        # Prevent MIME type sniffing
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        # Enable XSS protection
+        self.send_header('X-XSS-Protection', '1; mode=block')
+        # Strict Transport Security (for HTTPS)
+        self.send_header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+        # Content Security Policy
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'")
+        # Referrer Policy
+        self.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
     
     def _handle_api_get(self, path: str, query: dict, current_user: dict):
         """Handle API GET requests"""
@@ -438,10 +456,11 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
         result = auth_handler.login(username, password, ip_address, user_agent)
         
         if result['success']:
-            # Set session cookie
+            # Set session cookie with security flags
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
-            self.send_header('Set-Cookie', f"session={result['session_token']}; Path=/; HttpOnly; SameSite=Strict")
+            # Add Secure flag for HTTPS (comment out for HTTP development)
+            self.send_header('Set-Cookie', f"session={result['session_token']}; Path=/; HttpOnly; SameSite=Strict; Secure")
             self.end_headers()
             self.wfile.write(json.dumps(result).encode())
         else:
@@ -736,7 +755,6 @@ def run_server():
         print(f"🚀 {APP_TITLE}")
         print(f"📂 Upload directory: {UPLOAD_DIR}")
         print(f"🌐 Server running at http://localhost:{PORT}")
-        print(f"👤 Default admin: admin / admin123")
         print(f"Press Ctrl+C to stop the server")
         
         try:

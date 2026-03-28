@@ -9,6 +9,7 @@ import urllib.parse
 import os
 import hashlib
 import mimetypes
+import secrets
 from datetime import datetime
 from typing import Optional, Dict, Any, List
 from socket import error as socket_error, timeout as socket_timeout
@@ -119,9 +120,12 @@ def send_json_response(handler, data: dict, status_code: int = 200) -> None:
     try:
         handler.send_response(status_code)
         handler.send_header('Content-Type', 'application/json')
-        handler.send_header('Access-Control-Allow-Origin', '*')
-        handler.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
-        handler.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+        # CORS headers only if enabled in config
+        from config import ENABLE_CORS
+        if ENABLE_CORS:
+            handler.send_header('Access-Control-Allow-Origin', '*')
+            handler.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+            handler.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
         handler.end_headers()
         handler.wfile.write(json.dumps(data).encode())
     except (BrokenPipeError, ConnectionResetError, OSError):
@@ -129,10 +133,15 @@ def send_json_response(handler, data: dict, status_code: int = 200) -> None:
 
 
 def send_html_response(handler, html_content: str, status_code: int = 200) -> None:
-    """Send HTML response"""
+    """Send HTML response with security headers"""
     try:
         handler.send_response(status_code)
         handler.send_header('Content-Type', 'text/html; charset=utf-8')
+        # Add security headers
+        handler.send_header('X-Frame-Options', 'DENY')
+        handler.send_header('X-Content-Type-Options', 'nosniff')
+        handler.send_header('X-XSS-Protection', '1; mode=block')
+        handler.send_header('Referrer-Policy', 'strict-origin-when-cross-origin')
         handler.end_headers()
         handler.wfile.write(html_content.encode('utf-8'))
     except (BrokenPipeError, ConnectionResetError, OSError):
@@ -177,13 +186,31 @@ def get_safe_path(base_dir: str, relative_path: str) -> str:
     if not relative_path:
         return base_dir
     
-    safe_path = relative_path.replace('..', '').replace('//', '/').strip('/')
+    # Remove null bytes and other dangerous characters
+    safe_path = relative_path.replace('\x00', '')
+    
+    # Normalize path separators
+    safe_path = safe_path.replace('\\', '/')
+    
+    # Remove leading/trailing slashes and dots
+    safe_path = safe_path.strip('/.')
+    
+    # Remove consecutive slashes
+    while '//' in safe_path:
+        safe_path = safe_path.replace('//', '/')
+    
+    # Remove parent directory references
+    safe_path = safe_path.replace('..', '')
+    
+    # Build full path
     full_path = os.path.join(base_dir, safe_path)
     
+    # Verify the resolved path is within base directory
     real_full = os.path.realpath(full_path)
     real_base = os.path.realpath(base_dir)
     
-    if not real_full.startswith(real_base):
+    # Ensure the path doesn't escape the base directory
+    if not real_full.startswith(real_base + os.sep) and real_full != real_base:
         return base_dir
     
     return full_path
@@ -322,3 +349,15 @@ def format_duration(seconds: float) -> str:
         hours = int(seconds / 3600)
         minutes = int((seconds % 3600) / 60)
         return f'{hours}h {minutes}m'
+
+
+def generate_csrf_token() -> str:
+    """Generate a CSRF token"""
+    return secrets.token_urlsafe(32)
+
+
+def validate_csrf_token(token: str, session_token: str) -> bool:
+    """Validate CSRF token (simplified - in production, store in session)"""
+    # In a real implementation, you would store the CSRF token in the session
+    # and validate it here. This is a simplified version.
+    return token is not None and len(token) > 0

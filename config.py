@@ -24,7 +24,7 @@ ALLOWED_EXTENSIONS = None  # None means all extensions allowed
 BLOCKED_EXTENSIONS = ['exe', 'bat', 'sh', 'cmd', 'ps1', 'scr']  # Blocked extensions
 
 # Server Settings
-ENABLE_CORS = True
+ENABLE_CORS = False  # Disable CORS by default for security
 AUTO_REFRESH_INTERVAL = 30000  # milliseconds
 
 # UI Settings

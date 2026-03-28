@@ -100,6 +100,12 @@ class UploadHandler:
                     filename = sanitize_filename(filename)
                     
                     if filename and content:
+                        # Validate upload before saving
+                        validation = self.validate_upload(filename, len(content))
+                        if not validation['valid']:
+                            print(f"❌ Validation failed for {filename}: {validation['errors']}")
+                            continue
+                        
                         result = file_manager.save_file(filename, content, current_path, user_id)
                         if result['success']:
                             print(f"✅ Uploaded: {result['filename']} ({result['size']} bytes)")

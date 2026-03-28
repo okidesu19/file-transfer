@@ -2,9 +2,15 @@
 Authentication module - handles user authentication and sessions
 """
 import secrets
+import time
 from typing import Optional, Dict, Any
 from db.database import user_db, session_db, activity_log_db
 from utils import get_client_ip, get_user_agent, validate_email, validate_username, validate_password
+
+# Rate limiting storage (in production, use Redis or similar)
+login_attempts = {}  # {ip_address: [timestamp1, timestamp2, ...]}
+RATE_LIMIT_WINDOW = 300  # 5 minutes
+RATE_LIMIT_MAX_ATTEMPTS = 10  # Max 10 attempts per window
 
 
 class AuthHandler:
@@ -15,9 +21,28 @@ class AuthHandler:
     
     def login(self, username: str, password: str, ip_address: str = None, user_agent: str = None) -> Dict[str, Any]:
         """Authenticate user and create session"""
+        # Check rate limiting
+        if ip_address:
+            current_time = time.time()
+            if ip_address in login_attempts:
+                # Clean old attempts
+                login_attempts[ip_address] = [
+                    t for t in login_attempts[ip_address] 
+                    if current_time - t < RATE_LIMIT_WINDOW
+                ]
+                # Check if too many attempts
+                if len(login_attempts[ip_address]) >= RATE_LIMIT_MAX_ATTEMPTS:
+                    return {'success': False, 'error': 'Too many login attempts. Please try again later.'}
+            else:
+                login_attempts[ip_address] = []
+        
         result = user_db.authenticate(username, password, ip_address)
         
         if result['success']:
+            # Clear rate limiting on successful login
+            if ip_address and ip_address in login_attempts:
+                del login_attempts[ip_address]
+            
             # Create session
             session_token = session_db.create_session(
                 result['user_id'],
@@ -40,6 +65,12 @@ class AuthHandler:
                 'username': result['username'],
                 'role': result['role']
             }
+        else:
+            # Track failed attempt
+            if ip_address:
+                if ip_address not in login_attempts:
+                    login_attempts[ip_address] = []
+                login_attempts[ip_address].append(time.time())
         
         return result
     

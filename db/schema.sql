@@ -148,12 +148,8 @@ CREATE INDEX IF NOT EXISTS idx_download_logs_file_id ON download_logs(file_id);
 CREATE INDEX IF NOT EXISTS idx_activity_logs_user_id ON activity_logs(user_id);
 CREATE INDEX IF NOT EXISTS idx_shared_links_token ON shared_links(share_token);
 
--- Insert default admin user (password: admin123)
-INSERT OR IGNORE INTO users (username, email, password_hash, salt, role) 
-VALUES ('admin', 'admin@filetransfer.local', 
-        'a665a45920422f9d417e4867efdc4fb8a04a1f3fff1fa07e998e86f7f7a27ae3',
-        'default_salt',
-        'admin');
+-- Default admin user should be created using create_admin.py script
+-- DO NOT hardcode passwords in schema file
 
 -- Insert default settings
 INSERT OR IGNORE INTO settings (key, value) VALUES ('site_name', 'File Transfer Server');
