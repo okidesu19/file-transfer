@@ -29,6 +29,27 @@ from utils import (
 )
 
 
+def get_local_ip():
+    """Get local IP address"""
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.settimeout(2)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except:
+        try:
+            hostname = socket.gethostname()
+            return socket.getaddrinfo(hostname, None, socket.AF_INET)[0][4][0]
+        except:
+            return "localhost"
+
+
+IP = get_local_ip()
+
+
 def _generate_users_table_rows(users: list) -> str:
     """Generate HTML table rows for users list"""
     if not users:
@@ -755,6 +776,7 @@ def run_server():
         print(f"🚀 {APP_TITLE}")
         print(f"📂 Upload directory: {UPLOAD_DIR}")
         print(f"🌐 Server running at http://localhost:{PORT}")
+        print(f"🌐 Local IP: http://{IP}:{PORT}")
         print(f"Press Ctrl+C to stop the server")
         
         try:
