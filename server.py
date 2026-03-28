@@ -1,25 +1,39 @@
 #!/usr/bin/env python3
 """
 File Transfer Server - Main Entry Point
-Modular architecture with separated concerns
+Enhanced with authentication, database, and advanced features
 """
 import http.server
 import socketserver
 import urllib.parse
+import json
+import os
+import sys
 
-# Import all modules
-from config import PORT, UPLOAD_DIR, APP_TITLE, APP_SUBTITLE
+# Import configuration
+from config import PORT, SERVER_HOST, UPLOAD_DIR, APP_TITLE, APP_SUBTITLE
+
+# Import handlers
 from file_manager import file_manager
 from upload_handler import upload_handler
 from download_handler import download_handler, folder_download_handler
+
+# Import routes
+from routes import auth_handler, search_handler, preview_handler, admin_handler, analytics_handler
+
+# Import utilities
 from utils import (
-    send_json_response, format_size, format_datetime, 
-    get_file_icon_class, escape_html, get_file_extension
+    send_json_response, send_html_response, send_redirect,
+    format_size, format_datetime, escape_html, get_file_extension,
+    get_client_ip, get_user_agent
 )
+
+# Import templates
+from templates import render_template
 
 
 class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
-    """Main HTTP request handler"""
+    """Main HTTP request handler with enhanced features"""
     
     def do_GET(self):
         """Handle GET requests"""
@@ -27,51 +41,442 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
         path = parsed_path.path
         query = urllib.parse.parse_qs(parsed_path.query)
         
-        # API: Get files list
+        # Get current user
+        current_user = auth_handler.require_auth(self)
+        
+        # API routes
+        if path.startswith('/api/'):
+            self._handle_api_get(path, query, current_user)
+            return
+        
+        # Static files
+        if path.startswith('/static/'):
+            self._serve_static_file(path)
+            return
+        
+        # Preview routes
+        if path.startswith('/preview/'):
+            self._handle_preview(path, current_user)
+            return
+        
+        # Download routes
+        if path.startswith('/download/'):
+            self._handle_download(path, current_user)
+            return
+        
+        if path.startswith('/download-folder/'):
+            self._handle_folder_download(path, current_user)
+            return
+        
+        # Page routes
+        if path == '/login':
+            self._render_login_page()
+            return
+        
+        if path == '/register':
+            self._render_register_page()
+            return
+        
+        if path == '/logout':
+            self._handle_logout()
+            return
+        
+        if path == '/admin' or path.startswith('/admin/'):
+            if not current_user or current_user['role'] != 'admin':
+                send_redirect(self, '/login')
+                return
+            self._handle_admin_routes(path, query, current_user)
+            return
+        
+        # Main dashboard
+        if path == '/' or path == '/index.html':
+            if not current_user:
+                send_redirect(self, '/login')
+                return
+            self._render_dashboard(current_user, query)
+            return
+        
+        # 404
+        self.send_error(404, "Page not found")
+    
+    def do_POST(self):
+        """Handle POST requests"""
+        parsed_path = urllib.parse.urlparse(self.path)
+        path = parsed_path.path
+        
+        # Get current user
+        current_user = auth_handler.require_auth(self)
+        
+        # API routes
+        if path.startswith('/api/'):
+            self._handle_api_post(path, current_user)
+            return
+        
+        # Auth routes
+        if path == '/login':
+            self._handle_login()
+            return
+        
+        if path == '/register':
+            self._handle_register()
+            return
+        
+        # Upload route
+        if path == '/upload':
+            if not current_user:
+                send_json_response(self, {'success': False, 'error': 'Unauthorized'}, 401)
+                return
+            self._handle_upload(current_user)
+            return
+        
+        # Admin routes
+        if path.startswith('/admin/'):
+            if not current_user or current_user['role'] != 'admin':
+                send_json_response(self, {'success': False, 'error': 'Unauthorized'}, 401)
+                return
+            self._handle_admin_post(path, current_user)
+            return
+        
+        self.send_error(404, "Page not found")
+    
+    def do_OPTIONS(self):
+        """Handle OPTIONS requests for CORS"""
+        self.send_response(200)
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'Content-Type, Authorization')
+        self.end_headers()
+    
+    def _handle_api_get(self, path: str, query: dict, current_user: dict):
+        """Handle API GET requests"""
+        # Files list
         if path == '/api/files':
             current_path = query.get('path', [''])[0]
             items = file_manager.list_items(current_path)
             send_json_response(self, items)
             return
         
-        # API: Create folder
+        # Search files
+        if path == '/api/search':
+            search_query = query.get('q', [''])[0]
+            page = int(query.get('page', ['1'])[0])
+            category = query.get('category', [None])[0]
+            file_type = query.get('type', [None])[0]
+            
+            user_id = current_user['user_id'] if current_user else None
+            result = search_handler.search_files(search_query, user_id, page, category, file_type)
+            send_json_response(self, result)
+            return
+        
+        # File info
+        if path == '/api/file-info':
+            filename = query.get('filename', [''])[0]
+            folder_path = query.get('path', [''])[0]
+            info = preview_handler.get_file_info(filename, folder_path)
+            if info:
+                send_json_response(self, info)
+            else:
+                send_json_response(self, {'error': 'File not found'}, 404)
+            return
+        
+        # User stats
+        if path == '/api/user/stats' and current_user:
+            from db.database import file_db
+            stats = file_db.get_file_stats()
+            send_json_response(self, stats)
+            return
+        
+        # Admin stats
+        if path == '/api/admin/stats' and current_user and current_user['role'] == 'admin':
+            stats = admin_handler.get_dashboard_stats()
+            send_json_response(self, stats)
+            return
+        
+        # Analytics
+        if path == '/api/analytics/trends' and current_user and current_user['role'] == 'admin':
+            days = int(query.get('days', ['30'])[0])
+            trends = analytics_handler.get_upload_trends(days)
+            send_json_response(self, trends)
+            return
+        
+        send_json_response(self, {'error': 'Not found'}, 404)
+    
+    def _handle_api_post(self, path: str, current_user: dict):
+        """Handle API POST requests"""
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8') if content_length > 0 else '{}'
+        
+        try:
+            data = json.loads(body) if body else {}
+        except json.JSONDecodeError:
+            data = {}
+        
+        # Create folder
         if path == '/api/create-folder':
-            folder_name = query.get('name', [''])[0]
-            current_path = query.get('path', [''])[0]
-            result = file_manager.create_folder(folder_name, current_path)
+            folder_name = data.get('name', '')
+            current_path = data.get('path', '')
+            user_id = current_user['user_id'] if current_user else None
+            result = file_manager.create_folder(folder_name, current_path, user_id)
             send_json_response(self, result)
             return
         
-        # API: Delete item
+        # Delete item
         if path == '/api/delete':
-            item_name = query.get('name', [''])[0]
-            current_path = query.get('path', [''])[0]
-            result = file_manager.delete_item(item_name, current_path)
+            item_name = data.get('name', '')
+            current_path = data.get('path', '')
+            user_id = current_user['user_id'] if current_user else None
+            result = file_manager.delete_item(item_name, current_path, user_id)
             send_json_response(self, result)
             return
         
-        # Download file
-        if path.startswith('/download/'):
-            path_parts = path[10:].split('/', 1)
-            filename = urllib.parse.unquote(path_parts[0])
-            folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
-            download_handler.handle_download(self, filename, folder_path)
+        # Rename item
+        if path == '/api/rename':
+            old_name = data.get('old_name', '')
+            new_name = data.get('new_name', '')
+            current_path = data.get('path', '')
+            user_id = current_user['user_id'] if current_user else None
+            result = file_manager.rename_item(old_name, new_name, current_path, user_id)
+            send_json_response(self, result)
             return
         
-        # Download folder as ZIP
-        if path.startswith('/download-folder/'):
-            path_parts = path[16:].split('/', 1)
-            folder_name = urllib.parse.unquote(path_parts[0])
-            folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
-            folder_download_handler.handle_folder_download(self, folder_name, folder_path)
+        # Admin: Update user
+        if path == '/api/admin/user/update' and current_user and current_user['role'] == 'admin':
+            user_id = data.get('user_id')
+            result = admin_handler.update_user(user_id, **data)
+            send_json_response(self, result)
             return
         
-        # Get current path from query
+        # Admin: Delete user
+        if path == '/api/admin/user/delete' and current_user and current_user['role'] == 'admin':
+            user_id = data.get('user_id')
+            result = admin_handler.delete_user(user_id)
+            send_json_response(self, result)
+            return
+        
+        # Admin: Delete file
+        if path == '/api/admin/file/delete' and current_user and current_user['role'] == 'admin':
+            file_id = data.get('file_id')
+            result = admin_handler.delete_file(file_id)
+            send_json_response(self, result)
+            return
+        
+        send_json_response(self, {'error': 'Not found'}, 404)
+    
+    def _handle_login(self):
+        """Handle login request"""
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8') if content_length > 0 else '{}'
+        
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            data = {}
+        
+        username = data.get('username', '')
+        password = data.get('password', '')
+        ip_address = get_client_ip(self)
+        user_agent = get_user_agent(self)
+        
+        result = auth_handler.login(username, password, ip_address, user_agent)
+        
+        if result['success']:
+            # Set session cookie
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Set-Cookie', f"session={result['session_token']}; Path=/; HttpOnly; SameSite=Strict")
+            self.end_headers()
+            self.wfile.write(json.dumps(result).encode())
+        else:
+            send_json_response(self, result, 401)
+    
+    def _handle_register(self):
+        """Handle registration request"""
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8') if content_length > 0 else '{}'
+        
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            data = {}
+        
+        username = data.get('username', '')
+        email = data.get('email', '')
+        password = data.get('password', '')
+        ip_address = get_client_ip(self)
+        
+        result = auth_handler.register(username, email, password, ip_address)
+        
+        if result['success']:
+            send_json_response(self, result, 201)
+        else:
+            send_json_response(self, result, 400)
+    
+    def _handle_logout(self):
+        """Handle logout request"""
+        cookies = self.headers.get('Cookie', '')
+        session_token = None
+        
+        for cookie in cookies.split(';'):
+            cookie = cookie.strip()
+            if cookie.startswith('session='):
+                session_token = cookie.split('=', 1)[1]
+                break
+        
+        if session_token:
+            current_user = auth_handler.get_current_user(session_token)
+            user_id = current_user['user_id'] if current_user else None
+            ip_address = get_client_ip(self)
+            auth_handler.logout(session_token, user_id, ip_address)
+        
+        self.send_response(302)
+        self.send_header('Set-Cookie', 'session=; Path=/; HttpOnly; Max-Age=0')
+        self.send_header('Location', '/login')
+        self.end_headers()
+    
+    def _handle_upload(self, current_user: dict):
+        """Handle file upload"""
+        result = upload_handler.handle_upload(self, current_user['user_id'])
+        
+        if result.get('success'):
+            send_json_response(self, result)
+        else:
+            send_json_response(self, result, 400)
+    
+    def _handle_download(self, path: str, current_user: dict):
+        """Handle file download"""
+        path_parts = path[10:].split('/', 1)
+        filename = urllib.parse.unquote(path_parts[0])
+        folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
+        
+        user_id = current_user['user_id'] if current_user else None
+        download_handler.handle_download(self, filename, folder_path, user_id)
+    
+    def _handle_folder_download(self, path: str, current_user: dict):
+        """Handle folder download"""
+        path_parts = path[16:].split('/', 1)
+        folder_name = urllib.parse.unquote(path_parts[0])
+        folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
+        
+        user_id = current_user['user_id'] if current_user else None
+        folder_download_handler.handle_folder_download(self, folder_name, folder_path, user_id)
+    
+    def _handle_preview(self, path: str, current_user: dict):
+        """Handle file preview"""
+        path_parts = path[9:].split('/', 1)
+        filename = urllib.parse.unquote(path_parts[0])
+        folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
+        
+        preview_handler.handle_preview(self, filename, folder_path)
+    
+    def _handle_admin_routes(self, path: str, query: dict, current_user: dict):
+        """Handle admin page routes"""
+        if path == '/admin' or path == '/admin/':
+            self._render_admin_dashboard(current_user)
+            return
+        
+        if path == '/admin/users':
+            self._render_admin_users(current_user, query)
+            return
+        
+        if path == '/admin/files':
+            self._render_admin_files(current_user, query)
+            return
+        
+        if path == '/admin/analytics':
+            self._render_admin_analytics(current_user)
+            return
+        
+        if path == '/admin/settings':
+            self._render_admin_settings(current_user)
+            return
+        
+        self.send_error(404, "Page not found")
+    
+    def _handle_admin_post(self, path: str, current_user: dict):
+        """Handle admin POST requests"""
+        content_length = int(self.headers.get('Content-Length', 0))
+        body = self.rfile.read(content_length).decode('utf-8') if content_length > 0 else '{}'
+        
+        try:
+            data = json.loads(body)
+        except json.JSONDecodeError:
+            data = {}
+        
+        if path == '/admin/settings/save':
+            result = admin_handler.update_system_settings(data)
+            send_json_response(self, result)
+            return
+        
+        send_json_response(self, {'error': 'Not found'}, 404)
+    
+    def _serve_static_file(self, path: str):
+        """Serve static files"""
+        # Remove /static/ prefix
+        file_path = path[8:]
+        static_dir = os.path.join(os.path.dirname(__file__), 'static')
+        full_path = os.path.join(static_dir, file_path)
+        
+        # Security check
+        real_path = os.path.realpath(full_path)
+        real_static = os.path.realpath(static_dir)
+        
+        if not real_path.startswith(real_static):
+            self.send_error(403, "Access denied")
+            return
+        
+        if not os.path.exists(real_path) or not os.path.isfile(real_path):
+            self.send_error(404, "File not found")
+            return
+        
+        # Determine content type
+        ext = get_file_extension(file_path)
+        content_types = {
+            'css': 'text/css',
+            'js': 'application/javascript',
+            'png': 'image/png',
+            'jpg': 'image/jpeg',
+            'jpeg': 'image/jpeg',
+            'gif': 'image/gif',
+            'svg': 'image/svg+xml',
+            'ico': 'image/x-icon',
+            'woff': 'font/woff',
+            'woff2': 'font/woff2',
+            'ttf': 'font/ttf',
+            'eot': 'application/vnd.ms-fontobject'
+        }
+        
+        content_type = content_types.get(ext, 'application/octet-stream')
+        
+        self.send_response(200)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Cache-Control', 'public, max-age=3600')
+        self.end_headers()
+        
+        with open(real_path, 'rb') as f:
+            self.wfile.write(f.read())
+    
+    def _render_login_page(self):
+        """Render login page"""
+        html = render_template('login.html', {
+            'title': APP_TITLE,
+            'subtitle': APP_SUBTITLE
+        })
+        send_html_response(self, html)
+    
+    def _render_register_page(self):
+        """Render registration page"""
+        html = render_template('register.html', {
+            'title': APP_TITLE,
+            'subtitle': APP_SUBTITLE
+        })
+        send_html_response(self, html)
+    
+    def _render_dashboard(self, current_user: dict, query: dict):
+        """Render main dashboard"""
         current_path = query.get('path', [''])[0]
-        
-        # Get messages
         success_msg = ""
         error_msg = ""
+        
         if 'success' in query:
             count = query.get('count', ['1'])[0]
             success_msg = f'<div class="success-toast">✅ {count} file berhasil diupload!</div>'
@@ -83,734 +488,82 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
             error_msg = query.get('error', ['Terjadi kesalahan'])[0]
             error_msg = f'<div class="error-toast">❌ {urllib.parse.unquote(error_msg)}</div>'
         
-        breadcrumb_html = self._generate_breadcrumb(current_path)
-        
-        # Send HTML response
-        self.send_response(200)
-        self.send_header('Content-type', 'text/html; charset=utf-8')
-        self.end_headers()
-        
-        html_content = self._generate_html(current_path, success_msg, error_msg, breadcrumb_html)
-        self.wfile.write(html_content.encode('utf-8'))
+        html = render_template('dashboard.html', {
+            'title': APP_TITLE,
+            'subtitle': APP_SUBTITLE,
+            'current_user': current_user,
+            'current_path': current_path,
+            'success_msg': success_msg,
+            'error_msg': error_msg,
+            'file_list': file_manager.list_items(current_path)
+        })
+        send_html_response(self, html)
     
-    def do_HEAD(self):
-        """Handle HEAD requests"""
-        parsed_path = urllib.parse.urlparse(self.path)
-        path = parsed_path.path
-        
-        if path.startswith('/download/'):
-            path_parts = path[10:].split('/', 1)
-            filename = urllib.parse.unquote(path_parts[0])
-            folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
-            download_handler.handle_download_headers(self, filename, folder_path)
-            return
-        
-        if path.startswith('/download-folder/'):
-            path_parts = path[16:].split('/', 1)
-            folder_name = urllib.parse.unquote(path_parts[0])
-            folder_path = urllib.parse.unquote(path_parts[1]) if len(path_parts) > 1 else ''
-            folder_download_handler.handle_folder_download_headers(self, folder_name, folder_path)
-            return
-        
-        self.send_error(405, "Method not allowed")
+    def _render_admin_dashboard(self, current_user: dict):
+        """Render admin dashboard"""
+        stats = admin_handler.get_dashboard_stats()
+        html = render_template('admin/dashboard.html', {
+            'title': f'{APP_TITLE} - Admin',
+            'current_user': current_user,
+            'stats': stats
+        })
+        send_html_response(self, html)
     
-    def do_POST(self):
-        """Handle POST requests (file uploads)"""
-        import json
-        result = upload_handler.handle_upload(self)
-        
-        if result.get('success'):
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Access-Control-Allow-Origin', '*')
-            self.end_headers()
-            self.wfile.write(json.dumps(result).encode())
-        else:
-            self.send_error(400, result.get('error', 'Upload failed'))
+    def _render_admin_users(self, current_user: dict, query: dict):
+        """Render admin users page"""
+        page = int(query.get('page', ['1'])[0])
+        users_data = admin_handler.get_all_users(page)
+        html = render_template('admin/users.html', {
+            'title': f'{APP_TITLE} - Users',
+            'current_user': current_user,
+            'users_data': users_data
+        })
+        send_html_response(self, html)
     
-    def _generate_breadcrumb(self, current_path: str) -> str:
-        """Generate breadcrumb HTML"""
-        if not current_path:
-            return '''
-                <div class="breadcrumb-item">
-                    <span class="breadcrumb-current"><i class="fas fa-home"></i> Home</span>
-                </div>
-            '''
-        
-        parts = current_path.split('/')
-        breadcrumb_html = '''
-            <div class="breadcrumb-item">
-                <a href="/?path=" class="breadcrumb-link">
-                    <i class="fas fa-home"></i> Home
-                </a>
-            </div>
-        '''
-        
-        path = ''
-        for i, part in enumerate(parts):
-            path = (path + '/' + part) if path else part
-            is_last = i == len(parts) - 1
-            
-            breadcrumb_html += '<span class="breadcrumb-sep"><i class="fas fa-chevron-right"></i></span>'
-            
-            if is_last:
-                breadcrumb_html += f'''
-                    <div class="breadcrumb-item">
-                        <span class="breadcrumb-current">{escape_html(part)}</span>
-                    </div>
-                '''
-            else:
-                breadcrumb_html += f'''
-                    <div class="breadcrumb-item">
-                        <a href="/?path={urllib.parse.quote(path)}" class="breadcrumb-link">{escape_html(part)}</a>
-                    </div>
-                '''
-        
-        return breadcrumb_html
+    def _render_admin_files(self, current_user: dict, query: dict):
+        """Render admin files page"""
+        page = int(query.get('page', ['1'])[0])
+        files_data = admin_handler.get_all_files(page)
+        html = render_template('admin/files.html', {
+            'title': f'{APP_TITLE} - Files',
+            'current_user': current_user,
+            'files_data': files_data
+        })
+        send_html_response(self, html)
     
-    def _generate_html(self, current_path: str, success_msg: str, error_msg: str, breadcrumb_html: str) -> str:
-        """Generate main HTML page"""
-        return f"""<!DOCTYPE html>
-<html>
-<head>
-    <title>{APP_TITLE}</title>
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <style>
-        :root {{
-            --primary: #6366f1;
-            --primary-dark: #4f46e5;
-            --secondary: #ec4899;
-            --success: #10b981;
-            --danger: #ef4444;
-            --warning: #f59e0b;
-            --dark: #1e293b;
-            --gray: #64748b;
-            --light: #f8fafc;
-            --gradient: linear-gradient(135deg, #6366f1 0%, #ec4899 100%);
-        }}
-        
-        * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-        
-        @keyframes slideIn {{ from {{ opacity: 0; transform: translateY(20px); }} to {{ opacity: 1; transform: translateY(0); }} }}
-        @keyframes fadeOut {{ 0% {{ opacity: 1; }} 70% {{ opacity: 1; }} 100% {{ opacity: 0; }} }}
-        @keyframes shimmer {{ 0% {{ transform: translateX(-100%); }} 100% {{ transform: translateX(100%); }} }}
-        
-        body {{
-            font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
-            background: #0f172a;
-            min-height: 100vh;
-            color: var(--dark);
-        }}
-        
-        .app-container {{
-            min-height: 100vh;
-            background: radial-gradient(ellipse at 20% 20%, rgba(99, 102, 241, 0.15) 0%, transparent 50%),
-                        radial-gradient(ellipse at 80% 80%, rgba(236, 72, 153, 0.1) 0%, transparent 50%), #0f172a;
-            padding: 20px;
-        }}
-        
-        .container {{ max-width: 1000px; margin: 0 auto; }}
-        
-        .header {{ text-align: center; margin-bottom: 30px; animation: slideIn 0.5s ease; }}
-        .logo {{ display: inline-flex; align-items: center; gap: 15px; }}
-        .logo-icon {{ width: 60px; height: 60px; background: var(--gradient); border-radius: 16px; display: flex; align-items: center; justify-content: center; font-size: 28px; color: white; box-shadow: 0 8px 30px rgba(99, 102, 241, 0.4); }}
-        .logo h1 {{ color: white; font-size: 2.2em; font-weight: 700; }}
-        .logo p {{ color: var(--gray); }}
-        
-        .server-info {{ background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); border-radius: 16px; padding: 20px 30px; margin-bottom: 25px; display: flex; justify-content: center; gap: 40px; flex-wrap: wrap; }}
-        .server-info div {{ color: #94a3b8; font-size: 0.95em; }}
-        .server-info span {{ color: #e2e8f0; font-weight: 600; font-family: monospace; }}
-        
-        .card {{ background: rgba(255,255,255,0.95); border-radius: 24px; padding: 30px; box-shadow: 0 10px 40px rgba(0,0,0,0.15); margin-bottom: 25px; animation: slideIn 0.5s ease; }}
-        .card-title {{ font-size: 1.3em; font-weight: 700; color: var(--dark); margin-bottom: 20px; display: flex; align-items: center; gap: 10px; }}
-        
-        .breadcrumb {{ display: flex; align-items: center; gap: 8px; margin-bottom: 25px; flex-wrap: wrap; }}
-        .breadcrumb-link {{ color: var(--primary); text-decoration: none; font-weight: 500; padding: 8px 16px; border-radius: 20px; background: rgba(99, 102, 241, 0.1); transition: all 0.3s; }}
-        .breadcrumb-link:hover {{ background: rgba(99, 102, 241, 0.2); }}
-        .breadcrumb-current {{ color: white; font-weight: 600; padding: 8px 16px; background: var(--gradient); border-radius: 20px; }}
-        .breadcrumb-sep {{ color: var(--gray); }}
-        
-        .actions-bar {{ display: flex; gap: 15px; margin-bottom: 25px; flex-wrap: wrap; }}
-        .btn {{ padding: 12px 24px; border: none; border-radius: 12px; cursor: pointer; font-size: 0.95em; font-weight: 600; transition: all 0.3s; display: inline-flex; align-items: center; gap: 8px; text-decoration: none; }}
-        .btn-primary {{ background: var(--gradient); color: white; box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4); }}
-        .btn-primary:hover {{ transform: translateY(-3px); box-shadow: 0 8px 30px rgba(99, 102, 241, 0.5); }}
-        .btn-secondary {{ background: var(--light); color: var(--dark); border: 2px solid #e2e8f0; }}
-        
-        .upload-area {{ border: 3px dashed #cbd5e1; border-radius: 20px; padding: 50px 30px; text-align: center; transition: all 0.3s; cursor: pointer; background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%); }}
-        .upload-area:hover {{ border-color: var(--primary); background: linear-gradient(135deg, #eef2ff 0%, #e0e7ff 100%); transform: translateY(-2px); }}
-        .upload-area.dragover {{ border-color: var(--primary); border-style: solid; background: linear-gradient(135deg, #e0e7ff 0%, #c7d2fe 100%); }}
-        input[type="file"] {{ display: none; }}
-        .upload-icon {{ font-size: 56px; margin-bottom: 15px; background: var(--gradient); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }}
-        .upload-area h3 {{ color: var(--dark); margin-bottom: 8px; }}
-        .upload-area p {{ color: var(--gray); }}
-        
-        .progress-container {{ display: none; margin-top: 25px; background: #f1f5f9; border-radius: 16px; padding: 20px; }}
-        .progress-container.active {{ display: block; animation: slideIn 0.3s; }}
-        .progress-header {{ display: flex; justify-content: space-between; margin-bottom: 12px; font-weight: 600; }}
-        .progress-bar-bg {{ background: #e2e8f0; border-radius: 10px; height: 24px; overflow: hidden; }}
-        .progress-bar-fill {{ background: var(--gradient); height: 100%; width: 0%; border-radius: 10px; transition: width 0.3s; position: relative; }}
-        .progress-bar-fill::after {{ content: ''; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent); animation: shimmer 1.5s infinite; }}
-        .progress-detail {{ margin-top: 10px; color: var(--gray); font-size: 0.9em; display: flex; justify-content: space-between; }}
-        
-        .file-grid {{ display: grid; gap: 15px; }}
-        .item-card {{ background: white; border-radius: 16px; padding: 20px; display: flex; align-items: center; gap: 15px; transition: all 0.3s; border: 2px solid transparent; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }}
-        .item-card:hover {{ transform: translateY(-3px); box-shadow: 0 10px 40px rgba(0,0,0,0.15); border-color: var(--primary); }}
-        .item-card.folder {{ background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%); }}
-        .item-icon {{ width: 56px; height: 56px; border-radius: 14px; display: flex; align-items: center; justify-content: center; font-size: 26px; }}
-        .item-icon.folder-icon {{ background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: white; }}
-        .item-icon.file-icon {{ background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%); color: white; }}
-        .item-details {{ flex: 1; min-width: 0; }}
-        .item-name {{ font-weight: 700; color: var(--dark); margin-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-        .item-meta {{ font-size: 0.85em; color: var(--gray); display: flex; gap: 15px; }}
-        .item-actions {{ display: flex; gap: 8px; }}
-        .btn-action {{ width: 40px; height: 40px; border: none; border-radius: 10px; cursor: pointer; font-size: 1em; transition: all 0.2s; display: flex; align-items: center; justify-content: center; text-decoration: none; }}
-        .btn-download {{ background: var(--primary); color: white; }}
-        .btn-download:hover {{ transform: scale(1.1); }}
-        .btn-delete {{ background: #fef2f2; color: var(--danger); }}
-        .btn-delete:hover {{ transform: scale(1.1); }}
-        .btn-enter {{ background: var(--warning); color: white; }}
-        
-        .empty-state {{ text-align: center; padding: 60px 20px; color: var(--gray); }}
-        .empty-state-icon {{ font-size: 64px; margin-bottom: 20px; opacity: 0.5; }}
-        
-        .success-toast {{ background: linear-gradient(135deg, #d1fae5 0%, #a7f3d0 100%); color: #065f46; padding: 18px 24px; border-radius: 14px; margin-bottom: 25px; border-left: 4px solid var(--success); animation: fadeOut 5s forwards; font-weight: 600; }}
-        .error-toast {{ background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%); color: #991b1b; padding: 18px 24px; border-radius: 14px; margin-bottom: 25px; border-left: 4px solid var(--danger); font-weight: 600; }}
-        
-        .modal-overlay {{ display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); z-index: 1000; align-items: center; justify-content: center; }}
-        .modal-overlay.active {{ display: flex; }}
-        .modal {{ background: white; border-radius: 24px; padding: 30px; max-width: 450px; width: 90%; animation: slideIn 0.3s; }}
-        .modal h3 {{ margin-bottom: 20px; }}
-        .modal input {{ width: 100%; padding: 14px 18px; border: 2px solid #e2e8f0; border-radius: 12px; font-size: 1em; margin-bottom: 20px; }}
-        .modal input:focus {{ outline: none; border-color: var(--primary); }}
-        .modal-buttons {{ display: flex; gap: 12px; justify-content: flex-end; }}
-        
-        .loading {{ display: inline-block; width: 20px; height: 20px; border: 3px solid #e2e8f0; border-top: 3px solid var(--primary); border-radius: 50%; animation: spin 1s linear infinite; }}
-        @keyframes spin {{ 0% {{ transform: rotate(0deg); }} 100% {{ transform: rotate(360deg); }} }}
-        
-        @media (max-width: 768px) {{ .container {{ padding: 0 10px; }} .card {{ padding: 20px; }} .server-info {{ flex-direction: column; gap: 10px; text-align: center; }} .item-card {{ flex-wrap: wrap; }} .item-actions {{ width: 100%; justify-content: flex-end; margin-top: 10px; }} }}
-    </style>
-</head>
-<body>
-    <div class="app-container">
-        <div class="container">
-            <div class="header">
-                <div class="logo">
-                    <div class="logo-icon">📁</div>
-                    <div>
-                        <h1>{APP_TITLE}</h1>
-                        <p>{APP_SUBTITLE}</p>
-                    </div>
-                </div>
-            </div>
-            
-            <div class="server-info">
-                <div>🌐 URL: <span id="serverUrl">http://{self.server.server_address[0]}:{PORT}</span></div>
-                <div>📂 Folder: <span>{UPLOAD_DIR}</span></div>
-            </div>
-            
-            {success_msg}
-            {error_msg}
-            
-            <div class="card">
-                <div class="breadcrumb" id="breadcrumb">
-                    {breadcrumb_html}
-                </div>
-                
-                <div class="actions-bar">
-                    <button class="btn btn-primary" onclick="showCreateFolderModal()">
-                        <i class="fas fa-folder-plus"></i> Buat Folder
-                    </button>
-                    <a href="?path=" class="btn btn-secondary">
-                        <i class="fas fa-home"></i> Home
-                    </a>
-                </div>
-                
-                <form id="uploadForm" enctype="multipart/form-data">
-                    <input type="hidden" id="currentPath" value="{current_path}">
-                    
-                    <div class="upload-area" id="uploadArea">
-                        <i class="fas fa-cloud-upload-alt upload-icon"></i>
-                        <h3>Klik atau drop file di sini</h3>
-                        <p>Mendukung multiple file • Upload file besar (bisa >1GB)</p>
-                        <p style="font-size: 12px; color: #94a3b8;" id="filename"></p>
-                        <input type="file" name="files" id="fileInput" multiple onchange="updateFilename()">
-                    </div>
-                    
-                    <div class="progress-container" id="progressContainer">
-                        <div class="progress-header">
-                            <span id="progressText">Mengupload...</span>
-                            <span id="progressPercent">0%</span>
-                        </div>
-                        <div class="progress-bar-bg">
-                            <div class="progress-bar-fill" id="progressBar"></div>
-                        </div>
-                        <div class="progress-detail">
-                            <span id="fileInfo"></span>
-                            <span id="speedInfo"></span>
-                        </div>
-                    </div>
-                    
-                    <button type="submit" class="btn btn-primary" id="uploadBtn" style="width: 100%; justify-content: center; margin-top: 20px;">
-                        <i class="fas fa-upload"></i> Upload File
-                    </button>
-                </form>
-            </div>
-            
-            <div class="card">
-                <div class="card-title">
-                    <i class="fas fa-folder-open"></i> 
-                    File & Folder 
-                    <span class="loading" id="loadingIcon" style="display:none;"></span>
-                </div>
-                <div class="file-grid" id="fileList">
-                    {self._get_file_list_html()}
-                </div>
-            </div>
-        </div>
-    </div>
+    def _render_admin_analytics(self, current_user: dict):
+        """Render admin analytics page"""
+        html = render_template('admin/analytics.html', {
+            'title': f'{APP_TITLE} - Analytics',
+            'current_user': current_user
+        })
+        send_html_response(self, html)
     
-    <!-- Create Folder Modal -->
-    <div class="modal-overlay" id="folderModal">
-        <div class="modal">
-            <h3><i class="fas fa-folder-plus"></i> Buat Folder Baru</h3>
-            <input type="text" id="folderName" placeholder="Nama folder..." autofocus>
-            <div class="modal-buttons">
-                <button class="btn btn-secondary" onclick="hideCreateFolderModal()">Batal</button>
-                <button class="btn btn-primary" onclick="createFolder()">Buat</button>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Delete Confirmation Modal -->
-    <div class="modal-overlay" id="deleteModal">
-        <div class="modal">
-            <h3><i class="fas fa-exclamation-triangle" style="color: var(--danger);"></i> Hapus Item?</h3>
-            <p id="deleteItemName" style="margin-bottom: 20px; color: var(--gray);"></p>
-            <div class="modal-buttons">
-                <button class="btn btn-secondary" onclick="hideDeleteModal()">Batal</button>
-                <button class="btn btn-danger" onclick="confirmDelete()" style="background: var(--danger); color: white;">Hapus</button>
-            </div>
-        </div>
-    </div>
-    
-    <script>
-        let currentPath = '{current_path}';
-        let itemToDelete = null;
-        
-        document.addEventListener('DOMContentLoaded', () => {{
-            refreshFileList();
-            document.getElementById('serverUrl').textContent = window.location.origin;
-        }});
-        
-        const uploadArea = document.getElementById('uploadArea');
-        const fileInput = document.getElementById('fileInput');
-        const uploadForm = document.getElementById('uploadForm');
-        const progressContainer = document.getElementById('progressContainer');
-        const progressBar = document.getElementById('progressBar');
-        const progressText = document.getElementById('progressText');
-        const progressPercent = document.getElementById('progressPercent');
-        const fileInfo = document.getElementById('fileInfo');
-        const speedInfo = document.getElementById('speedInfo');
-        const uploadBtn = document.getElementById('uploadBtn');
-        const fileList = document.getElementById('fileList');
-        
-        uploadArea.addEventListener('click', () => fileInput.click());
-        
-        uploadArea.addEventListener('dragover', (e) => {{
-            e.preventDefault();
-            uploadArea.classList.add('dragover');
-        }});
-        
-        uploadArea.addEventListener('dragleave', () => {{
-            uploadArea.classList.remove('dragover');
-        }});
-        
-        uploadArea.addEventListener('drop', (e) => {{
-            e.preventDefault();
-            uploadArea.classList.remove('dragover');
-            fileInput.files = e.dataTransfer.files;
-            updateFilename();
-        }});
-        
-        function updateFilename() {{
-            const files = fileInput.files;
-            const label = document.getElementById('filename');
-            if (files.length > 0) {{
-                if (files.length === 1) {{
-                    label.textContent = '📎 ' + files[0].name + ' (' + formatSize(files[0].size) + ')';
-                }} else {{
-                    label.textContent = '📎 ' + files.length + ' files selected';
-                }}
-            }} else {{
-                label.textContent = '';
-            }}
-        }}
-        
-        function formatSize(bytes) {{
-            if (bytes < 1024) return bytes + ' B';
-            if (bytes < 1024*1024) return (bytes/1024).toFixed(1) + ' KB';
-            if (bytes < 1024*1024*1024) return (bytes/(1024*1024)).toFixed(1) + ' MB';
-            return (bytes/(1024*1024*1024)).toFixed(2) + ' GB';
-        }}
-        
-        function getFileIcon(extension) {{
-            const icons = {{
-                'pdf': 'fa-file-pdf', 'doc': 'fa-file-word', 'docx': 'fa-file-word',
-                'jpg': 'fa-file-image', 'jpeg': 'fa-file-image', 'png': 'fa-file-image',
-                'mp4': 'fa-file-video', 'mp3': 'fa-file-audio', 'zip': 'fa-file-zipper',
-                'py': 'fa-file-code', 'js': 'fa-file-code', 'txt': 'fa-file-lines'
-            }};
-            return icons[extension] || 'fa-file';
-        }}
-        
-        uploadForm.addEventListener('submit', async (e) => {{
-            e.preventDefault();
-            
-            const files = fileInput.files;
-            if (files.length === 0) {{
-                alert('Pilih file terlebih dahulu!');
-                return;
-            }}
-            
-            progressContainer.classList.add('active');
-            uploadBtn.disabled = true;
-            uploadBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Mengupload...';
-            
-            const totalSize = Array.from(files).reduce((acc, f) => acc + f.size, 0);
-            const startTime = Date.now();
-            let totalUploaded = 0;
-            
-            for (let i = 0; i < files.length; i++) {{
-                const file = files[i];
-                await uploadFile(file, i, files.length, totalSize, (fileUploaded, fileSize) => {{
-                    // Calculate total: completed files + current file progress
-                    const completedSize = (i * (files[i-1] ? files[i-1].size : 0));
-                    totalUploaded = completedSize + fileUploaded;
-                    
-                    const elapsed = (Date.now() - startTime) / 1000;
-                    const speed = totalUploaded / elapsed;
-                    
-                    const percentComplete = Math.min(Math.round((totalUploaded / totalSize) * 100), 100);
-                    progressBar.style.width = percentComplete + '%';
-                    progressPercent.textContent = percentComplete + '%';
-                    progressText.textContent = `Mengupload file ${{i + 1}} dari ${{files.length}}...`;
-                    fileInfo.textContent = formatSize(totalUploaded) + ' / ' + formatSize(totalSize);
-                    speedInfo.textContent = formatSize(speed) + '/s';
-                }});
-            }}
-            
-            progressText.textContent = 'Selesai!';
-            progressBar.style.width = '100%';
-            progressPercent.textContent = '100%';
-            setTimeout(() => {{
-                window.location.href = '/?success=1&count=' + files.length + '&path=' + encodeURIComponent(currentPath);
-            }}, 500);
-        }});
-        
-        async function uploadFile(file, index, total, totalSize, onProgress) {{
-            return new Promise((resolve, reject) => {{
-                const formData = new FormData();
-                formData.append('files', file);
-                formData.append('path', currentPath);
-                
-                const xhr = new XMLHttpRequest();
-                let lastLoaded = 0;
-                
-                xhr.upload.addEventListener('progress', (e) => {{
-                    if (e.lengthComputable) {{
-                        // Only use the delta to avoid double counting
-                        const delta = e.loaded - lastLoaded;
-                        if (delta > 0) {{
-                            lastLoaded = e.loaded;
-                            onProgress(e.loaded, file.size);
-                        }}
-                    }}
-                }});
-                
-                xhr.addEventListener('load', () => {{
-                    // Ensure we report 100% for this file
-                    onProgress(file.size, file.size);
-                    if (xhr.status === 200) resolve();
-                    else reject(new Error('Upload failed'));
-                }});
-                
-                xhr.addEventListener('error', () => reject(new Error('Connection error')));
-                xhr.addEventListener('abort', () => reject(new Error('Upload aborted')));
-                
-                xhr.open('POST', '/');
-                xhr.send(formData);
-            }});
-        }}
-        
-        async function refreshFileList() {{
-            document.getElementById('loadingIcon').style.display = 'inline-block';
-            try {{
-                const response = await fetch('/api/files?path=' + encodeURIComponent(currentPath));
-                const data = await response.json();
-                renderFileList(data);
-                updateBreadcrumb();
-            }} catch (e) {{
-                console.error('Error loading files:', e);
-            }}
-            document.getElementById('loadingIcon').style.display = 'none';
-        }}
-        
-        function renderFileList(items) {{
-            if (items.length === 0) {{
-                fileList.innerHTML = `
-                    <div class="empty-state">
-                        <div class="empty-state-icon">📂</div>
-                        <h3>Folder kosong</h3>
-                        <p>Upload file atau buat folder baru</p>
-                    </div>
-                `;
-                return;
-            }}
-            
-            fileList.innerHTML = items.map((item, index) => {{
-                if (item.isFolder) {{
-                    return `
-                        <div class="item-card folder">
-                            <div class="item-icon folder-icon">
-                                <i class="fas fa-folder"></i>
-                            </div>
-                            <div class="item-details">
-                                <div class="item-name">${{item.name}}</div>
-                                <div class="item-meta">
-                                    <span><i class="fas fa-folder"></i> Folder</span>
-                                    <span>${{item.itemCount || 0}} item</span>
-                                </div>
-                            </div>
-                            <div class="item-actions">
-                                <a href="/download-folder/${{encodeURIComponent(item.name)}}/${{encodeURIComponent(currentPath)}}" class="btn-action btn-download" download title="Download folder sebagai ZIP">
-                                    <i class="fas fa-file-zip"></i>
-                                </a>
-                                <button class="btn-action btn-enter" onclick="navigateToFolder('${{encodeURIComponent(item.name)}}')" title="Masuk folder">
-                                    <i class="fas fa-arrow-right"></i>
-                                </button>
-                                <button class="btn-action btn-delete" onclick="showDeleteModal('${{encodeURIComponent(item.name)}}', true)" title="Hapus folder">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                    `;
-                }} else {{
-                    const ext = item.name.split('.').pop().toLowerCase();
-                    const iconClass = getFileIcon(ext);
-                    return `
-                        <div class="item-card">
-                            <div class="item-icon file-icon">
-                                <i class="fas ${{iconClass}}"></i>
-                            </div>
-                            <div class="item-details">
-                                <div class="item-name">${{item.name}}</div>
-                                <div class="item-meta">
-                                    <span>${{formatSize(item.size)}}</span>
-                                    <span>${{new Date(item.modified).toLocaleDateString('id-ID')}}</span>
-                                </div>
-                            </div>
-                            <div class="item-actions">
-                                <a href="/download/${{encodeURIComponent(item.name)}}/${{encodeURIComponent(currentPath)}}" class="btn-action btn-download" download title="Download">
-                                    <i class="fas fa-download"></i>
-                                </a>
-                                <button class="btn-action btn-delete" onclick="showDeleteModal('${{encodeURIComponent(item.name)}}', false)" title="Hapus file">
-                                    <i class="fas fa-trash"></i>
-                                </button>
-                            </div>
-                        </div>
-                    `;
-                }}
-            }}).join('');
-        }}
-        
-        function navigateToFolder(folderName) {{
-            const newPath = currentPath ? currentPath + '/' + folderName : folderName;
-            window.location.href = '/?path=' + encodeURIComponent(newPath);
-        }}
-        
-        function updateBreadcrumb() {{
-            const breadcrumb = document.getElementById('breadcrumb');
-            let html = '';
-            
-            html += `
-                <div class="breadcrumb-item">
-                    <a href="/?path=" class="breadcrumb-link">
-                        <i class="fas fa-home"></i> Home
-                    </a>
-                </div>
-            `;
-            
-            if (currentPath) {{
-                const parts = currentPath.split('/');
-                let path = '';
-                
-                for (let i = 0; i < parts.length; i++) {{
-                    path = path ? path + '/' + parts[i] : parts[i];
-                    const isLast = i === parts.length - 1;
-                    
-                    html += '<span class="breadcrumb-sep"><i class="fas fa-chevron-right"></i></span>';
-                    
-                    if (isLast) {{
-                        html += `<div class="breadcrumb-item"><span class="breadcrumb-current">${{parts[i]}}</span></div>`;
-                    }} else {{
-                        html += `<div class="breadcrumb-item"><a href="/?path=${{encodeURIComponent(path)}}" class="breadcrumb-link">${{parts[i]}}</a></div>`;
-                    }}
-                }}
-            }}
-            
-            breadcrumb.innerHTML = html;
-        }}
-        
-        function showCreateFolderModal() {{
-            document.getElementById('folderModal').classList.add('active');
-            document.getElementById('folderName').focus();
-        }}
-        
-        function hideCreateFolderModal() {{
-            document.getElementById('folderModal').classList.remove('active');
-            document.getElementById('folderName').value = '';
-        }}
-        
-        async function createFolder() {{
-            const folderName = document.getElementById('folderName').value.trim();
-            if (!folderName) {{
-                alert('Masukkan nama folder!');
-                return;
-            }}
-            
-            try {{
-                const response = await fetch('/api/create-folder?name=' + encodeURIComponent(folderName) + '&path=' + encodeURIComponent(currentPath));
-                const data = await response.json();
-                
-                if (data.success) {{
-                    hideCreateFolderModal();
-                    window.location.href = '/?folder-created=1&path=' + encodeURIComponent(currentPath);
-                }} else {{
-                    alert(data.error || 'Gagal membuat folder');
-                }}
-            }} catch (e) {{
-                alert('Terjadi kesalahan');
-            }}
-        }}
-        
-        function showDeleteModal(itemName, isFolder) {{
-            itemToDelete = itemName;
-            document.getElementById('deleteItemName').textContent = isFolder 
-                ? 'Folder "' + decodeURIComponent(itemName) + '" akan dihapus permanen!'
-                : 'File "' + decodeURIComponent(itemName) + '" akan dihapus permanen!';
-            document.getElementById('deleteModal').classList.add('active');
-        }}
-        
-        function hideDeleteModal() {{
-            document.getElementById('deleteModal').classList.remove('active');
-            itemToDelete = null;
-        }}
-        
-        async function confirmDelete() {{
-            if (!itemToDelete) return;
-            
-            try {{
-                const response = await fetch('/api/delete?name=' + itemToDelete + '&path=' + encodeURIComponent(currentPath));
-                const data = await response.json();
-                
-                if (data.success) {{
-                    hideDeleteModal();
-                    window.location.href = '/?deleted=1&path=' + encodeURIComponent(currentPath);
-                }} else {{
-                    alert(data.error || 'Gagal menghapus');
-                }}
-            }} catch (e) {{
-                alert('Terjadi kesalahan');
-            }}
-        }}
-        
-        document.addEventListener('keydown', (e) => {{
-            if (e.key === 'Escape') {{
-                hideCreateFolderModal();
-                hideDeleteModal();
-            }}
-            if (e.key === 'Enter' && document.getElementById('folderModal').classList.contains('active')) {{
-                createFolder();
-            }}
-        }});
-        
-        setInterval(refreshFileList, 30000);
-    </script>
-</body>
-</html>
-"""
-    
-    def _get_file_list_html(self) -> str:
-        """Get initial file list HTML (will be populated by JS)"""
-        return ''
+    def _render_admin_settings(self, current_user: dict):
+        """Render admin settings page"""
+        settings = admin_handler.get_system_settings()
+        html = render_template('admin/settings.html', {
+            'title': f'{APP_TITLE} - Settings',
+            'current_user': current_user,
+            'settings': settings
+        })
+        send_html_response(self, html)
 
 
-def get_local_ip():
-    """Get local IP address"""
-    try:
-        import socket
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.settimeout(2)
-        s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except:
-        try:
-            hostname = socket.gethostname()
-            return socket.getaddrinfo(hostname, None, socket.AF_INET)[0][4][0]
-        except:
-            return "localhost"
-
-
-class ThreadedTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
-    """Multi-threaded TCP Server for handling large file uploads"""
-    allow_reuse_address = True
-    daemon_threads = True
-    
-    def handle_error(self, request, client_address):
-        """Handle errors without crashing"""
-        pass  # Silently ignore errors
-
-
-class FileTransferHandlerWithTimeout(FileTransferHandler):
-    """HTTP Handler with timeout handling for large uploads"""
-    
-    # Increase timeout for large file uploads (10 minutes)
-    timeout = 600
-    
-    def handle(self):
-        """Handle one request with error handling"""
-        try:
-            super().handle()
-        except (BrokenPipeError, ConnectionResetError, OSError):
-            pass  # Client disconnected
-    
-    def do_POST(self):
-        """Handle POST with extended timeout"""
-        # Set longer timeout for uploads
-        self.connection.settimeout(600)  # 10 minutes
-        super().do_POST()
-
-
-if __name__ == "__main__":
-    IP = get_local_ip()
-    
-    print(f"🚀 File Transfer Server Starting...")
-    print(f"   📍 http://{IP}:{PORT}")
-    print(f"   📍 http://localhost:{PORT}")
-    print(f"\n📂 Upload folder: {UPLOAD_DIR}")
-    print(f"\n✨ Fitur:")
-    print(f"   • Upload file besar (>1GB)")
-    print(f"   • Buat & hapus folder")
-    print(f"   • Navigasi folder")
-    print(f"   • Download file")
-    print(f"   • UI modern")
-    print(f"\nPress Ctrl+C to stop\n")
-    
-    with ThreadedTCPServer(("", PORT), FileTransferHandlerWithTimeout) as httpd:
+def run_server():
+    """Run the server"""
+    with socketserver.TCPServer((SERVER_HOST, PORT), FileTransferHandler) as httpd:
+        print(f"🚀 {APP_TITLE}")
+        print(f"📂 Upload directory: {UPLOAD_DIR}")
+        print(f"🌐 Server running at http://localhost:{PORT}")
+        print(f"👤 Default admin: admin / admin123")
+        print(f"Press Ctrl+C to stop the server")
+        
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            print("\n\n⛔ Server stopped")
+            print("\n👋 Server stopped")
+
+
+if __name__ == '__main__':
+    run_server()

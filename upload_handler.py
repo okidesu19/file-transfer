@@ -1,15 +1,15 @@
 """
 Upload Handler module - handles file uploads including large files
-Fixed version with proper chunked upload support
+Enhanced with database integration and progress tracking
 """
 import re
 import os
-import tempfile
-import shutil
+import time
 from typing import Dict, Any
 from config import CHUNK_SIZE, MAX_MEMORY_SIZE, MAX_UPLOAD_SIZE
 from file_manager import file_manager
-from utils import parse_multipart, sanitize_filename
+from utils import parse_multipart, sanitize_filename, get_client_ip
+from db.database import file_db, activity_log_db
 
 
 class UploadHandler:
@@ -20,7 +20,7 @@ class UploadHandler:
         self.max_memory_size = MAX_MEMORY_SIZE
         self.max_upload_size = MAX_UPLOAD_SIZE
     
-    def handle_upload(self, handler) -> Dict[str, Any]:
+    def handle_upload(self, handler, user_id: int = None) -> Dict[str, Any]:
         """Handle file upload request - properly reads all content"""
         content_type = handler.headers.get('Content-Type', '')
         
@@ -40,9 +40,11 @@ class UploadHandler:
         if content_length > self.max_upload_size:
             return {'success': False, 'error': f'File too large. Max size: {self.max_upload_size / (1024**3):.1f}GB'}
         
+        start_time = time.time()
+        ip_address = get_client_ip(handler)
+        
         try:
-            # Read the ENTIRE request body - this is the critical fix
-            # We need to read exactly content_length bytes
+            # Read the ENTIRE request body
             body_data = b''
             remaining = content_length
             
@@ -56,13 +58,14 @@ class UploadHandler:
                 remaining -= len(chunk)
             
             # Now parse the multipart data
-            return self._process_upload(body_data, boundary, content_length)
+            return self._process_upload(body_data, boundary, content_length, user_id, ip_address, start_time)
             
         except Exception as e:
             print(f"❌ Upload error: {e}")
             return {'success': False, 'error': str(e)}
     
-    def _process_upload(self, body_data: bytes, boundary: str, total_size: int) -> Dict[str, Any]:
+    def _process_upload(self, body_data: bytes, boundary: str, total_size: int, 
+                       user_id: int = None, ip_address: str = None, start_time: float = None) -> Dict[str, Any]:
         """Process the uploaded data"""
         try:
             boundary_bytes = boundary.encode() if isinstance(boundary, str) else boundary
@@ -85,6 +88,7 @@ class UploadHandler:
                     })
             
             files_saved = 0
+            total_uploaded_size = 0
             
             for part in file_parts:
                 headers = part['headers']
@@ -96,15 +100,33 @@ class UploadHandler:
                     filename = sanitize_filename(filename)
                     
                     if filename and content:
-                        result = file_manager.save_file_streaming(filename, content, current_path)
+                        result = file_manager.save_file(filename, content, current_path, user_id)
                         if result['success']:
                             print(f"✅ Uploaded: {result['filename']} ({result['size']} bytes)")
                             files_saved += 1
+                            total_uploaded_size += result['size']
                         else:
                             print(f"❌ Failed to save {filename}: {result.get('error')}")
             
             if files_saved > 0:
-                return {'success': True, 'count': files_saved}
+                # Calculate upload duration
+                upload_duration = time.time() - start_time if start_time else 0
+                
+                # Log activity
+                if user_id:
+                    activity_log_db.log_activity(
+                        user_id,
+                        'upload_files',
+                        f'Uploaded {files_saved} file(s) ({total_uploaded_size} bytes) in {upload_duration:.2f}s',
+                        ip_address
+                    )
+                
+                return {
+                    'success': True, 
+                    'count': files_saved,
+                    'total_size': total_uploaded_size,
+                    'duration': upload_duration
+                }
             else:
                 return {'success': False, 'error': 'No files uploaded'}
                 
@@ -112,9 +134,30 @@ class UploadHandler:
             print(f"❌ Process error: {e}")
             return {'success': False, 'error': str(e)}
     
-    def handle_chunked_upload(self, handler, filename: str, current_path: str) -> Dict[str, Any]:
+    def handle_chunked_upload(self, handler, filename: str, current_path: str, user_id: int = None) -> Dict[str, Any]:
         """Handle chunked upload for very large files"""
-        return self.handle_upload(handler)
+        return self.handle_upload(handler, user_id)
+    
+    def validate_upload(self, filename: str, file_size: int) -> Dict[str, Any]:
+        """Validate upload before processing"""
+        from config import BLOCKED_EXTENSIONS
+        from utils import get_file_extension
+        
+        errors = []
+        
+        # Check file size
+        if file_size > self.max_upload_size:
+            errors.append(f'File too large. Max size: {self.max_upload_size / (1024**3):.1f}GB')
+        
+        # Check extension
+        ext = get_file_extension(filename)
+        if ext in BLOCKED_EXTENSIONS:
+            errors.append(f'Extension .{ext} is not allowed')
+        
+        if errors:
+            return {'valid': False, 'errors': errors}
+        
+        return {'valid': True}
 
 
 # Singleton instance

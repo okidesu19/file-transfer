@@ -1,251 +1,330 @@
-# File Transfer Server
+# File Transfer Server - Enhanced Version
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Python-3.x-blue?style=flat&logo=python" alt="Python">
-  <img src="https://img.shields.io/badge/Platform-Linux-orange?style=flat&logo=linux" alt="Platform">
-</p>
+A modern, feature-rich file transfer server with SQLite database, authentication, and advanced management capabilities.
 
-Server transfer file berbasis web yang dibangun dengan Python, memungkinkan pengguna untuk mengupload, mendownload, dan mengelola file melalui antarmuka yang modern dan responsif.
+## 🚀 Features
 
-## 📋 Daftar Isi
+### 1. Security & Authentication
+- User registration and login system
+- Session-based authentication with secure tokens
+- Password hashing with salt
+- Account lockout after failed login attempts
+- Role-based access control (admin, user, viewer)
+- Session timeout management
 
-- [Fitur](#fitur)
-- [Persyaratan](#persyaratan)
-- [Instalasi](#instalasi)
-- [Konfigurasi](#konfigurasi)
-- [Cara Menjalankan](#cara-menjalankan)
-- [Struktur Proyek](#struktur-proyek)
-- [API Reference](#api-reference)
-- [Troubleshooting](#troubleshooting)
+### 2. Enhanced Upload & Download
+- Drag & drop file upload
+- Multiple file upload support
+- Large file support (up to 10GB)
+- Real-time upload progress tracking
+- Download speed calculation
+- Folder download as ZIP
+- Download tracking and statistics
 
-## ✨ Fitur
+### 3. Search & Organization
+- File search functionality
+- File categorization by type
+- Tag system for file organization
+- Recent files tracking
+- Popular files (most downloaded)
+- File type filtering
 
-### 🚀 Upload File
+### 4. Preview & Interaction
+- Image preview support
+- Video preview support
+- Audio preview support
+- Text file preview
+- PDF preview
+- File information display
 
-- Mendukung **multiple file** sekaligus
-- Mendukung **file besar** (lebih dari 1GB)
-- Drag & drop support
-- Progress bar dengan informasi kecepatan upload
+### 5. Administration & Management
+- Admin dashboard with statistics
+- User management (create, edit, delete)
+- File management (view, delete)
+- Activity logging
+- System settings configuration
+- Data export functionality
 
-### ⬇️ Download File
+### 6. Enhanced UI/UX
+- Modern, responsive design
+- Dark theme with gradient accents
+- Smooth animations and transitions
+- Mobile-friendly interface
+- Real-time updates
+- Toast notifications
 
-- Streaming download untuk file besar
-- Dukungan HEAD request untuk browser
+### 7. Analytics & Reporting
+- Upload trends visualization
+- Download trends visualization
+- File type distribution charts
+- Activity by hour analysis
+- Top uploaders report
+- Most downloaded files report
+- Storage usage tracking
 
-### 📁 Manajemen Folder
+## 📁 Project Structure
 
-- Buat folder baru
-- Navigasi folder dengan breadcrumb
-- Download folder sebagai file ZIP
-- Hapus file atau folder
+```
+file-transfer/
+├── db/
+│   ├── schema.sql          # Database schema
+│   └── database.py         # Database operations
+├── routes/
+│   ├── __init__.py         # Routes package
+│   ├── auth.py             # Authentication routes
+│   ├── search.py           # Search functionality
+│   ├── preview.py          # File preview
+│   ├── admin.py            # Admin operations
+│   └── analytics.py        # Analytics & reports
+├── templates/
+│   ├── __init__.py         # Template engine
+│   ├── base.html           # Base template
+│   ├── login.html          # Login page
+│   ├── register.html       # Registration page
+│   ├── dashboard.html      # Main dashboard
+│   └── admin/
+│       ├── dashboard.html  # Admin dashboard
+│       ├── users.html      # User management
+│       ├── files.html      # File management
+│       ├── analytics.html  # Analytics page
+│       └── settings.html   # System settings
+├── static/
+│   ├── css/
+│   │   └── style.css       # Main stylesheet
+│   └── js/
+│       ├── app.js          # Main JavaScript
+│       └── analytics.js    # Analytics charts
+├── config.py               # Configuration
+├── utils.py                # Utility functions
+├── file_manager.py         # File operations
+├── upload_handler.py       # Upload handling
+├── download_handler.py     # Download handling
+├── server.py               # Main server
+└── README.md               # This file
+```
 
-### 🎨 Antarmuka Pengguna (UI)
+## 🛠️ Installation
 
-- **Dark theme** modern dengan gradient
-- **Responsive design** (mobile-friendly)
-- Ikon file berdasarkan ekstensi
-- Toast notifications untuk feedback
-- Modal dialog untuk konfirmasi aksi
+### Prerequisites
+- Python 3.7 or higher
+- No external dependencies required (uses only standard library)
 
-## 📦 Persyaratan
+### Setup
 
-| Komponen | Minimum               |
-| -------- | --------------------- |
-| Python   | 3.7+                  |
-| OS       | Linux/Unix            |
-| Disk     | Tergantung penggunaan |
-
-## 🔧 Instalasi
-
-### 1. Clone atau Download Project
-
+1. Clone or download the project:
 ```bash
-git clone <repository-url>
-cd file-server
+cd /path/to/file-transfer
 ```
 
-### 2. Install Dependencies
-
-Tidak ada dependencies tambahan yang diperlukan karena project menggunakan library standar Python.
-
-## ⚙️ Konfigurasi
-
-Konfigurasi utama berada di file [`config.py`](config.py). Berikut beberapa pengaturan yang dapat diubah:
-
-```python
-# Server Configuration
-PORT = 8012                      # Port server
-SERVER_HOST = ""                 # Host (kosong = semua interface)
-
-# Upload Directory
-UPLOAD_DIR = "/home/tan/Unduhan/Uploads"  # Folder upload
-
-# Upload Settings
-MAX_UPLOAD_SIZE = 10 * 1024 * 1024 * 1024  # 10GB - max upload
-
-# File Settings
-BLOCKED_EXTENSIONS = ['exe', 'bat', 'sh', 'cmd', 'ps1', 'scr']  # Ekstensi yang diblokir
-
-# UI Settings
-APP_TITLE = "File Transfer - Garuda Linux"
-APP_SUBTITLE = "Upload, organize & share your files"
-```
-
-### Mengubah Folder Upload
-
-Edit baris berikut di [`config.py`](config.py:11):
-
-```python
-UPLOAD_DIR = "/path/to/your/upload/folder"
-# Pastikan folder tersebut ada dan memiliki izin tulis
-```
-
-### Mengubah Port Server
-
-```python
-PORT = 8080  # Ganti dengan port yang diinginkan
-```
-
-## 🚀 Cara Menjalankan
-
-### Menjalankan Server
-
+2. Create upload directory:
 ```bash
-# Mode normal
+mkdir -p /home/tan/Unduhan/Uploads
+```
+
+3. Run the server:
+```bash
 python3 server.py
-
-# Atau dengan execute permission
-chmod +x server.py
-./server.py
 ```
 
-### Mengakses Server
-
-Setelah server berjalan, buka browser dan akses:
-
+4. Access the application:
 ```
 http://localhost:8012
 ```
 
-atau
+## 🔑 Default Credentials
 
-```
-http://<ip-address>:8012
-```
+- **Username:** admin
+- **Password:** admin123
+- **Role:** admin
 
-Jika ingin dapat diakses dari perangkat lain dalam jaringan:
+⚠️ **Important:** Change the default password after first login!
 
-```
-http://192.168.1.100:8012
-```
+## 📊 Database
 
-### Menghentikan Server
+The application uses SQLite database stored in `db/filetransfer.db`. The database includes:
 
-Tekan `Ctrl + C` di terminal tempat server berjalan.
+- **users** - User accounts and authentication
+- **sessions** - Active user sessions
+- **files** - Uploaded file records
+- **folders** - Folder structure
+- **download_logs** - Download tracking
+- **upload_logs** - Upload tracking
+- **activity_logs** - User activity tracking
+- **shared_links** - File sharing links
+- **tags** - File tags
+- **file_tags** - File-tag relationships
+- **settings** - System settings
 
-## 📂 Struktur Proyek
+## ⚙️ Configuration
 
-```
-file-server/
-├── config.py           # Konfigurasi server
-├── server.py           # Main entry point & HTTP handler
-├── upload_handler.py  # Handler untuk upload file
-├── download_handler.py # Handler untuk download file & folder
-├── file_manager.py    # Manajemen file sistem
-├── utils.py           # Fungsi utility
-├── .gitignore         # File yang diabaikan git
-└── README.md          # Dokumentasi ini
-```
+Edit `config.py` to customize:
 
-### Penjelasan File
+- **PORT** - Server port (default: 8012)
+- **UPLOAD_DIR** - Upload directory path
+- **MAX_UPLOAD_SIZE** - Maximum file size (default: 10GB)
+- **SESSION_TIMEOUT** - Session timeout (default: 24 hours)
+- **MAX_LOGIN_ATTEMPTS** - Failed login attempts before lockout
+- **LOCKOUT_DURATION** - Account lockout duration
 
-| File                                         | Deskripsi                                             |
-| -------------------------------------------- | ----------------------------------------------------- |
-| [`config.py`](config.py)                     | Semua konfigurasi server                              |
-| [`server.py`](server.py)                     | Main server dengan HTTP handler, routing, dan HTML UI |
-| [`upload_handler.py`](upload_handler.py)     | 处理 upload file, parsing multipart                   |
-| [`download_handler.py`](download_handler.py) | 处理 download file & folder ZIP                       |
-| [`file_manager.py`](file_manager.py)         | Operasi file sistem (list, create, delete)            |
-| [`utils.py`](utils.py)                       | Utility functions (sanitasi, format, dll)             |
+## 🔌 API Endpoints
 
-## 📡 API Reference
+### Authentication
+- `POST /login` - User login
+- `POST /register` - User registration
+- `GET /logout` - User logout
 
-### Endpoint API
+### Files
+- `GET /api/files?path=` - List files and folders
+- `POST /upload` - Upload files
+- `GET /download/{filename}/{path}` - Download file
+- `GET /download-folder/{folder}/{path}` - Download folder as ZIP
+- `POST /api/create-folder` - Create folder
+- `POST /api/delete` - Delete file or folder
+- `POST /api/rename` - Rename file or folder
 
-| Method | Endpoint                                     | Deskripsi                      |
-| ------ | -------------------------------------------- | ------------------------------ |
-| GET    | `/api/files?path=<path>`                     | Mendapatkan daftar file/folder |
-| POST   | `/upload`                                    | Upload file(s)                 |
-| GET    | `/download/<filename>?path=<path>`           | Download file                  |
-| GET    | `/download-folder/<foldername>?path=<path>`  | Download folder sebagai ZIP    |
-| GET    | `/api/create-folder?name=<name>&path=<path>` | Buat folder baru               |
-| GET    | `/api/delete?name=<name>&path=<path>`        | Hapus file/folder              |
+### Search
+- `GET /api/search?q=` - Search files
 
-### Contoh Penggunaan API
+### Admin
+- `GET /api/admin/stats` - Get dashboard statistics
+- `GET /api/admin/users` - List all users
+- `POST /api/admin/user/update` - Update user
+- `POST /api/admin/user/delete` - Delete user
+- `GET /api/admin/files` - List all files
+- `POST /api/admin/file/delete` - Delete file
 
-#### Mendapatkan Daftar File
+### Analytics
+- `GET /api/analytics/trends?days=30` - Upload trends
+- `GET /api/analytics/downloads?days=30` - Download trends
+- `GET /api/analytics/file-types` - File type distribution
+- `GET /api/analytics/hourly` - Activity by hour
+- `GET /api/analytics/top-uploaders` - Top uploaders
+- `GET /api/analytics/top-downloaded` - Most downloaded files
 
-```bash
-curl "http://localhost:8012/api/files?path=documents"
-```
+## 🎨 UI Features
 
-#### Upload File
+### Dashboard
+- File upload with drag & drop
+- Real-time progress tracking
+- File and folder listing
+- Breadcrumb navigation
+- Quick actions (create folder, delete, download)
 
-```bash
-curl -X POST -F "files=@/path/to/file.txt" -F "path=" http://localhost:8012/upload
-```
+### Admin Panel
+- System statistics overview
+- User management interface
+- File management interface
+- Analytics charts and reports
+- System settings configuration
 
-#### Download File
+### Responsive Design
+- Works on desktop, tablet, and mobile
+- Adaptive layout for different screen sizes
+- Touch-friendly interface
 
-```bash
-curl -o file.txt "http://localhost:8012/download/file.txt?path="
-```
+## 🔒 Security Features
 
-## ❓ Troubleshooting
+1. **Password Security**
+   - SHA-256 hashing with salt
+   - Minimum 8 characters
+   - Requires uppercase, lowercase, and number
 
-### Server tidak bisa start
+2. **Session Security**
+   - Secure random session tokens
+   - Configurable session timeout
+   - Automatic session cleanup
 
-**Error:** `Permission denied`
+3. **Account Protection**
+   - Account lockout after failed attempts
+   - Configurable lockout duration
+   - Login attempt tracking
 
-```bash
-# Pastikan port tidak digunakan
-sudo lsof -i :8012
+4. **File Security**
+   - Directory traversal prevention
+   - Filename sanitization
+   - Blocked dangerous extensions
+   - Path validation
 
-# Gunakan port lain
-# Edit config.py PORT = 8080
-```
+## 📈 Analytics Features
 
-**Error:** `File not found`
+1. **Upload Trends**
+   - Daily upload counts
+   - Upload size tracking
+   - 30-day trend visualization
 
-```bash
-# Pastikan UPLOAD_DIR ada
-mkdir -p /home/tan/Unduhan/Uploads
-```
+2. **Download Trends**
+   - Daily download counts
+   - Download tracking
+   - 30-day trend visualization
 
-### Upload gagal
+3. **File Statistics**
+   - File type distribution
+   - Storage usage by type
+   - Most popular file types
 
-**Cek:**
+4. **User Activity**
+   - Activity by hour
+   - Activity by day
+   - Top uploaders
+   - Most active users
 
-1. Apakah folder upload ada dan dapat ditulis?
-2. Apakah ukuran file melebihi batas (10GB)?
-3. Apakah ekstensi file diblokir?
+## 🛡️ Best Practices
 
-### Download gagal
+1. **Regular Backups**
+   - Backup `db/filetransfer.db` regularly
+   - Export data using admin panel
 
-**Cek:**
+2. **Security**
+   - Change default admin password
+   - Use strong passwords
+   - Monitor activity logs
 
-1. Apakah file ada di server?
-2. Apakah path yang diberikan benar?
-3. Cek log server untuk error details
+3. **Maintenance**
+   - Clean expired sessions periodically
+   - Clean old activity logs
+   - Monitor storage usage
 
-### UI tidak muncul
+4. **Performance**
+   - Regular database optimization
+   - Monitor upload/download speeds
+   - Check server logs for errors
 
-**Cek:**
+## 🐛 Troubleshooting
 
-1. Apakah server berjalan di port yang benar?
-2. Apakah browser mengakses URL yang benar?
-3. Coba clear cache browser
+### Server won't start
+- Check if port 8012 is available
+- Verify Python version (3.7+)
+- Check file permissions
+
+### Upload fails
+- Check file size limits
+- Verify upload directory permissions
+- Check blocked extensions
+
+### Database errors
+- Ensure `db/` directory exists
+- Check file permissions
+- Verify SQLite installation
+
+### Login issues
+- Clear browser cookies
+- Check username/password
+- Verify account is not locked
+
+## 📝 License
+
+This project is open source and available for personal and commercial use.
+
+## 🤝 Contributing
+
+Contributions are welcome! Please feel free to submit pull requests or open issues.
+
+## 📞 Support
+
+For issues and questions, please open an issue on the project repository.
 
 ---
 
-<p align="center">Server ini digunakan untuk transfer file dalam satu jaringan lokal</p>
+**Version:** 2.0.0  
+**Last Updated:** 2026  
+**Author:** File Transfer Server Team
