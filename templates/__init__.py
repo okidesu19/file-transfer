@@ -19,9 +19,24 @@ def render_template(template_name: str, context: dict = None) -> str:
     with open(template_path, 'r', encoding='utf-8') as f:
         content = f.read()
     
-    # Simple template variable replacement
-    for key, value in context.items():
-        placeholder = '{{' + key + '}}'
-        content = content.replace(placeholder, str(value))
+    # Support nested object access like {{current_user.username}} or {{stats.users.total}}
+    import re
+    pattern = r'\{\{([^}]+)\}\}'
+    
+    def replace_nested(match):
+        path = match.group(1)
+        parts = path.split('.')
+        
+        # Navigate through the nested structure
+        value = context
+        for part in parts:
+            if isinstance(value, dict) and part in value:
+                value = value[part]
+            else:
+                return ''  # Return empty string if path not found
+        
+        return str(value)
+    
+    content = re.sub(pattern, replace_nested, content)
     
     return content
