@@ -328,5 +328,3 @@ For issues and questions, please open an issue on the project repository.
 **Version:** 2
 **Last Updated:** 2026  
 **Author:** YTTA
-
-.
