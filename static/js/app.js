@@ -257,6 +257,9 @@ function renderFileCard(file) {
                 </div>
             </div>
             <div class="item-actions">
+                <button class="btn-action btn-preview" onclick="previewFile('${escapeHtml(file.name)}')" title="Preview">
+                    <i class="fas fa-eye"></i>
+                </button>
                 <a href="/download/${encodeURIComponent(file.name)}/${encodeURIComponent(currentPath)}" class="btn-action btn-download" title="Download">
                     <i class="fas fa-download"></i>
                 </a>
@@ -464,6 +467,61 @@ function escapeHtml(text) {
     const div = document.createElement('div');
     div.textContent = text;
     return div.innerHTML;
+}
+
+// Preview Functions
+async function previewFile(filename) {
+    const previewModal = document.getElementById('previewModal');
+    const previewTitle = document.getElementById('previewTitle');
+    const previewBody = document.getElementById('previewBody');
+    
+    previewTitle.innerHTML = `<i class="fas fa-eye"></i> ${escapeHtml(filename)}`;
+    previewBody.innerHTML = '<div class="loading"><i class="fas fa-spinner fa-spin"></i> Loading preview...</div>';
+    previewModal.classList.add('active');
+    
+    try {
+        // Get file info first
+        const infoResponse = await fetch(`/api/file-info?filename=${encodeURIComponent(filename)}&path=${encodeURIComponent(currentPath)}`);
+        const fileInfo = await infoResponse.json();
+        
+        if (!fileInfo || fileInfo.error) {
+            previewBody.innerHTML = '<div class="error">File not found or cannot be previewed</div>';
+            return;
+        }
+        
+        if (!fileInfo.can_preview) {
+            previewBody.innerHTML = '<div class="error">This file type cannot be previewed</div>';
+            return;
+        }
+        
+        // Load preview based on type
+        const previewType = fileInfo.preview_type;
+        const previewUrl = `/preview/${encodeURIComponent(filename)}/${encodeURIComponent(currentPath)}`;
+        
+        if (previewType === 'image') {
+            previewBody.innerHTML = `<img src="${previewUrl}" alt="${escapeHtml(filename)}" style="max-width: 100%; max-height: 70vh; object-fit: contain;">`;
+        } else if (previewType === 'video') {
+            previewBody.innerHTML = `<video controls style="max-width: 100%; max-height: 70vh;"><source src="${previewUrl}" type="${fileInfo.mime_type}">Your browser does not support the video tag.</video>`;
+        } else if (previewType === 'audio') {
+            previewBody.innerHTML = `<audio controls style="width: 100%;"><source src="${previewUrl}" type="${fileInfo.mime_type}">Your browser does not support the audio tag.</audio>`;
+        } else if (previewType === 'pdf') {
+            previewBody.innerHTML = `<iframe src="${previewUrl}" style="width: 100%; height: 70vh; border: none;"></iframe>`;
+        } else if (previewType === 'text') {
+            // Load text content
+            const textResponse = await fetch(previewUrl);
+            const textContent = await textResponse.text();
+            previewBody.innerHTML = `<pre style="max-height: 70vh; overflow: auto; white-space: pre-wrap; word-wrap: break-word;">${escapeHtml(textContent)}</pre>`;
+        } else {
+            previewBody.innerHTML = '<div class="error">Preview not available for this file type</div>';
+        }
+    } catch (error) {
+        console.error('Preview error:', error);
+        previewBody.innerHTML = '<div class="error">Error loading preview</div>';
+    }
+}
+
+function hidePreviewModal() {
+    document.getElementById('previewModal').classList.remove('active');
 }
 
 // Search Functions
