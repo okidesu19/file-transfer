@@ -561,6 +561,63 @@ function renderSearchResults(files) {
     fileList.innerHTML = html;
 }
 
+// Admin Functions
+async function deleteUser(userId) {
+    if (!confirm('Are you sure you want to delete this user? This action cannot be undone.')) {
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/admin/user/delete', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ user_id: userId })
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            alert('User deleted successfully!');
+            location.reload();
+        } else {
+            alert('Failed to delete user: ' + (result.error || 'Unknown error'));
+        }
+    } catch (error) {
+        console.error('Delete user error:', error);
+        alert('Error deleting user');
+    }
+}
+
+async function deleteFile(fileId) {
+    if (!confirm('Are you sure you want to delete this file? This action cannot be undone.')) {
+        return;
+    }
+    
+    try {
+        const response = await fetch('/api/admin/file/delete', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ file_id: fileId })
+        });
+        
+        const result = await response.json();
+        
+        if (result.success) {
+            alert('File deleted successfully!');
+            location.reload();
+        } else {
+            alert('Failed to delete file: ' + (result.error || 'Unknown error'));
+        }
+    } catch (error) {
+        console.error('Delete file error:', error);
+        alert('Error deleting file');
+    }
+}
+
 // Export functions for global access
 window.showCreateFolderModal = showCreateFolderModal;
 window.hideCreateFolderModal = hideCreateFolderModal;
@@ -570,3 +627,5 @@ window.hideDeleteModal = hideDeleteModal;
 window.confirmDelete = confirmDelete;
 window.searchFiles = searchFiles;
 window.refreshFileList = refreshFileList;
+window.deleteUser = deleteUser;
+window.deleteFile = deleteFile;

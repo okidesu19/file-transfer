@@ -28,6 +28,131 @@ from utils import (
     get_client_ip, get_user_agent
 )
 
+
+def _generate_users_table_rows(users: list) -> str:
+    """Generate HTML table rows for users list"""
+    if not users:
+        return '<tr><td colspan="8" style="text-align: center;">No users found</td></tr>'
+    
+    rows = []
+    for user in users:
+        status_class = 'status-active' if user.get('is_active') else 'status-inactive'
+        status_text = 'Active' if user.get('is_active') else 'Inactive'
+        role_class = 'role-admin' if user.get('role') == 'admin' else 'role-user'
+        
+        created_at = user.get('created_at', '')
+        if created_at:
+            try:
+                created_at = format_datetime(created_at)
+            except:
+                pass
+        
+        last_login = user.get('last_login', '')
+        if last_login:
+            try:
+                last_login = format_datetime(last_login)
+            except:
+                pass
+        
+        rows.append(f'''
+            <tr>
+                <td>{user.get('id', '')}</td>
+                <td>{escape_html(str(user.get('username', '')))}</td>
+                <td>{escape_html(str(user.get('email', '')))}</td>
+                <td><span class="badge {role_class}">{user.get('role', 'user')}</span></td>
+                <td><span class="badge {status_class}">{status_text}</span></td>
+                <td>{created_at}</td>
+                <td>{last_login}</td>
+                <td>
+                    <button class="btn btn-sm btn-danger" onclick="deleteUser({user.get('id', '')})">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </td>
+            </tr>
+        ''')
+    
+    return '\n'.join(rows)
+
+
+def _generate_files_table_rows(files: list) -> str:
+    """Generate HTML table rows for files list"""
+    if not files:
+        return '<tr><td colspan="8" style="text-align: center;">No files found</td></tr>'
+    
+    rows = []
+    for file in files:
+        file_size = format_size(file.get('file_size', 0))
+        file_extension = file.get('file_extension', '')
+        file_icon = get_file_extension(file.get('filename', ''))
+        
+        created_at = file.get('created_at', '')
+        if created_at:
+            try:
+                created_at = format_datetime(created_at)
+            except:
+                pass
+        
+        rows.append(f'''
+            <tr>
+                <td>{file.get('id', '')}</td>
+                <td><i class="fas {file_icon}"></i> {escape_html(str(file.get('filename', '')))}</td>
+                <td>{file_size}</td>
+                <td>{file_extension.upper() if file_extension else 'Unknown'}</td>
+                <td>{file.get('download_count', 0)}</td>
+                <td>{escape_html(str(file.get('username', 'Unknown')))}</td>
+                <td>{created_at}</td>
+                <td>
+                    <button class="btn btn-sm btn-danger" onclick="deleteFile({file.get('id', '')})">
+                        <i class="fas fa-trash"></i>
+                    </button>
+                </td>
+            </tr>
+        ''')
+    
+    return '\n'.join(rows)
+
+
+def _generate_pagination(current_page: int, total_pages: int, base_url: str) -> str:
+    """Generate pagination HTML"""
+    if total_pages <= 1:
+        return ''
+    
+    html_parts = []
+    
+    # Previous button
+    if current_page > 1:
+        html_parts.append(f'<a href="{base_url}?page={current_page - 1}" class="pagination-btn">&laquo; Previous</a>')
+    else:
+        html_parts.append('<span class="pagination-btn disabled">&laquo; Previous</span>')
+    
+    # Page numbers
+    start_page = max(1, current_page - 2)
+    end_page = min(total_pages, current_page + 2)
+    
+    if start_page > 1:
+        html_parts.append(f'<a href="{base_url}?page=1" class="pagination-btn">1</a>')
+        if start_page > 2:
+            html_parts.append('<span class="pagination-btn disabled">...</span>')
+    
+    for page in range(start_page, end_page + 1):
+        if page == current_page:
+            html_parts.append(f'<span class="pagination-btn active">{page}</span>')
+        else:
+            html_parts.append(f'<a href="{base_url}?page={page}" class="pagination-btn">{page}</a>')
+    
+    if end_page < total_pages:
+        if end_page < total_pages - 1:
+            html_parts.append('<span class="pagination-btn disabled">...</span>')
+        html_parts.append(f'<a href="{base_url}?page={total_pages}" class="pagination-btn">{total_pages}</a>')
+    
+    # Next button
+    if current_page < total_pages:
+        html_parts.append(f'<a href="{base_url}?page={current_page + 1}" class="pagination-btn">Next &raquo;</a>')
+    else:
+        html_parts.append('<span class="pagination-btn disabled">Next &raquo;</span>')
+    
+    return '\n'.join(html_parts)
+
 # Import templates
 from templates import render_template
 
@@ -192,11 +317,44 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
             send_json_response(self, stats)
             return
         
-        # Analytics
+        # Analytics - Upload trends
         if path == '/api/analytics/trends' and current_user and current_user['role'] == 'admin':
             days = int(query.get('days', ['30'])[0])
             trends = analytics_handler.get_upload_trends(days)
             send_json_response(self, trends)
+            return
+        
+        # Analytics - Download trends
+        if path == '/api/analytics/downloads' and current_user and current_user['role'] == 'admin':
+            days = int(query.get('days', ['30'])[0])
+            trends = analytics_handler.get_download_trends(days)
+            send_json_response(self, trends)
+            return
+        
+        # Analytics - File type distribution
+        if path == '/api/analytics/file-types' and current_user and current_user['role'] == 'admin':
+            distribution = analytics_handler.get_file_type_distribution()
+            send_json_response(self, distribution)
+            return
+        
+        # Analytics - Hourly activity
+        if path == '/api/analytics/hourly' and current_user and current_user['role'] == 'admin':
+            hourly = analytics_handler.get_hourly_activity()
+            send_json_response(self, hourly)
+            return
+        
+        # Analytics - Top uploaders
+        if path == '/api/analytics/top-uploaders' and current_user and current_user['role'] == 'admin':
+            limit = int(query.get('limit', ['10'])[0])
+            uploaders = analytics_handler.get_top_uploaders(limit)
+            send_json_response(self, uploaders)
+            return
+        
+        # Analytics - Top downloaded files
+        if path == '/api/analytics/top-downloaded' and current_user and current_user['role'] == 'admin':
+            limit = int(query.get('limit', ['10'])[0])
+            files = analytics_handler.get_top_downloaded_files(limit)
+            send_json_response(self, files)
             return
         
         send_json_response(self, {'error': 'Not found'}, 404)
@@ -513,10 +671,21 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
         """Render admin users page"""
         page = int(query.get('page', ['1'])[0])
         users_data = admin_handler.get_all_users(page)
+        
+        # Generate HTML table rows and pagination
+        users_table_rows = _generate_users_table_rows(users_data.get('users', []))
+        pagination = _generate_pagination(
+            users_data.get('page', 1),
+            users_data.get('total_pages', 1),
+            '/admin/users'
+        )
+        
         html = render_template('admin/users.html', {
             'title': f'{APP_TITLE} - Users',
             'current_user': current_user,
-            'users_data': users_data
+            'users_data': users_data,
+            'users_table_rows': users_table_rows,
+            'pagination': pagination
         })
         send_html_response(self, html)
     
@@ -524,10 +693,21 @@ class FileTransferHandler(http.server.SimpleHTTPRequestHandler):
         """Render admin files page"""
         page = int(query.get('page', ['1'])[0])
         files_data = admin_handler.get_all_files(page)
+        
+        # Generate HTML table rows and pagination
+        files_table_rows = _generate_files_table_rows(files_data.get('files', []))
+        pagination = _generate_pagination(
+            files_data.get('page', 1),
+            files_data.get('total_pages', 1),
+            '/admin/files'
+        )
+        
         html = render_template('admin/files.html', {
             'title': f'{APP_TITLE} - Files',
             'current_user': current_user,
-            'files_data': files_data
+            'files_data': files_data,
+            'files_table_rows': files_table_rows,
+            'pagination': pagination
         })
         send_html_response(self, html)
     
